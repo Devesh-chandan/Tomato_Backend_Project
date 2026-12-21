@@ -22,11 +22,19 @@ import { OrdersService } from './modules/orders/service.js';
 import { registerOrderRoutes } from './modules/orders/routes.js';
 import { PaymentsService } from './modules/payments/service.js';
 import { registerPaymentRoutes } from './modules/payments/routes.js';
+import { LocationsService } from './modules/locations/service.js';
+import { registerLocationRoutes } from './modules/locations/routes.js';
+import { DispatchService } from './modules/dispatch/service.js';
+import { registerDispatchRoutes } from './modules/dispatch/routes.js';
+import { OpsService } from './modules/ops/service.js';
+import { registerOpsRoutes } from './modules/ops/routes.js';
+import { DispatchQueue } from './platform/queue.js';
 
 export interface AppDependencies {
   env: Env;
   db: Database;
   redis: Redis;
+  queue?: DispatchQueue;
 }
 
 export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
@@ -188,7 +196,31 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     registerEvalRoutes(app, evalService);
   }
 
-  const ordersService = new OrdersService(deps.db);
+  const queue = deps.queue ?? new DispatchQueue(deps.redis);
+  const locationsService = new LocationsService(
+    deps.db,
+    deps.redis,
+    deps.env.RIDER_STALE_S
+  );
+  const dispatchService = new DispatchService(
+    deps.db,
+    deps.redis,
+    locationsService,
+    queue,
+    deps.env
+  );
+
+  const ordersService = new OrdersService(deps.db, {
+    onOrderReady: async (orderId) => {
+      await queue.enqueueDispatch(orderId);
+    },
+    onOrderEvent: async (orderId, eventId, type, data) => {
+      await deps.redis.publish(
+        `order:${orderId}`,
+        JSON.stringify({ id: eventId.toString(), type, data })
+      );
+    },
+  });
   registerOrderRoutes(app, ordersService, deps.env.JWT_SECRET);
 
   const paymentsService = new PaymentsService(
@@ -196,6 +228,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     deps.env.PAYMENT_WEBHOOK_SECRET
   );
   registerPaymentRoutes(app, paymentsService, deps.env.JWT_SECRET);
+
+  registerLocationRoutes(app, locationsService, deps.env.JWT_SECRET);
+  registerDispatchRoutes(app, dispatchService, deps.env.JWT_SECRET);
+
+  const opsService = new OpsService(deps.db);
+  registerOpsRoutes(app, opsService, deps.env.JWT_SECRET);
 
   return app;
 }

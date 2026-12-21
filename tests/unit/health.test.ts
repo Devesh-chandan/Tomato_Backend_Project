@@ -3,6 +3,9 @@ import type { Redis } from 'ioredis';
 import { buildApp } from '../../src/app.js';
 import { loadEnv } from '../../src/config/env.js';
 import type { Database } from '../../src/platform/db.js';
+import type { DispatchQueue } from '../../src/platform/queue.js';
+
+const mockQueue = {} as unknown as DispatchQueue;
 
 function makeEnv() {
   return loadEnv({
@@ -22,7 +25,7 @@ describe('Phase 1 skeleton routes', () => {
       ping: () => Promise.resolve('PONG'),
     } as unknown as Redis;
 
-    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis });
+    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis, queue: mockQueue });
     const res = await app.inject({ method: 'GET', url: '/health' });
 
     expect(res.statusCode).toBe(200);
@@ -42,7 +45,7 @@ describe('Phase 1 skeleton routes', () => {
       ping: () => Promise.resolve('PONG'),
     } as unknown as Redis;
 
-    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis });
+    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis, queue: mockQueue });
     const res = await app.inject({ method: 'GET', url: '/health' });
 
     expect(res.statusCode).toBe(503);
@@ -62,7 +65,7 @@ describe('Phase 1 skeleton routes', () => {
       ping: () => Promise.resolve('PONG'),
     } as unknown as Redis;
 
-    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis });
+    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis, queue: mockQueue });
     const docsRes = await app.inject({ method: 'GET', url: '/docs/json' });
 
     expect(docsRes.statusCode).toBe(200);
@@ -80,7 +83,7 @@ describe('Phase 1 skeleton routes', () => {
       ping: () => Promise.resolve('PONG'),
     } as unknown as Redis;
 
-    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis });
+    const app = await buildApp({ env: makeEnv(), db: mockDb, redis: mockRedis, queue: mockQueue });
     const res = await app.inject({ method: 'GET', url: '/nonexistent' });
 
     expect(res.statusCode).toBe(404);
