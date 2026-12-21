@@ -14,6 +14,12 @@ import type { Database } from './platform/db.js';
 import { checkRedisHealth } from './platform/redis.js';
 import { AppError, formatErrorResponse } from './platform/errors.js';
 import { buildLoggerOptions } from './platform/logger.js';
+import { AuthService } from './modules/auth/service.js';
+import { registerAuthRoutes } from './modules/auth/routes.js';
+import { EvalService } from './modules/eval/service.js';
+import { registerEvalRoutes } from './modules/eval/routes.js';
+import { OrdersService } from './modules/orders/service.js';
+import { registerOrderRoutes } from './modules/orders/routes.js';
 
 export interface AppDependencies {
   env: Env;
@@ -167,6 +173,21 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       });
     }
   );
+
+  const authService = new AuthService(deps.db, deps.env.JWT_SECRET);
+  registerAuthRoutes(app, authService);
+
+  if (deps.env.EVAL_HOOKS_ENABLED) {
+    const evalService = new EvalService(
+      deps.db,
+      deps.redis,
+      deps.env.JWT_SECRET
+    );
+    registerEvalRoutes(app, evalService);
+  }
+
+  const ordersService = new OrdersService(deps.db);
+  registerOrderRoutes(app, ordersService, deps.env.JWT_SECRET);
 
   return app;
 }
