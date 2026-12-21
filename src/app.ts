@@ -234,7 +234,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   );
   registerPaymentRoutes(app, paymentsService, deps.env.JWT_SECRET);
 
-  registerLocationRoutes(app, locationsService, deps.env.JWT_SECRET);
+  registerLocationRoutes(
+    app,
+    locationsService,
+    deps.redis,
+    deps.env.JWT_SECRET
+  );
   registerDispatchRoutes(app, dispatchService, deps.env.JWT_SECRET);
 
   const opsService = new OpsService(deps.db, locationsService);
@@ -257,7 +262,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     locationsService,
     llmProvider
   );
-  registerSupportRoutes(app, supportService, deps.env.JWT_SECRET);
+  registerSupportRoutes(app, supportService, deps.redis, deps.env.JWT_SECRET);
 
   return app;
 }

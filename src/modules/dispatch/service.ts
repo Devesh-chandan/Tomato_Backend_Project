@@ -4,6 +4,7 @@ import type { Database } from '../../platform/db.js';
 import { AppError } from '../../platform/errors.js';
 import type { DispatchQueue } from '../../platform/queue.js';
 import type { LocationsService } from '../locations/service.js';
+import { prioritizeBatchCandidates } from './domain/batching.js';
 import { DispatchRepository } from './repository.js';
 
 export class DispatchService {
@@ -37,12 +38,28 @@ export class DispatchService {
       }
     }
 
-    const candidates = await this.locations.findNearbyFreshRiders(
+    const rawCandidates = await this.locations.findNearbyFreshRiders(
       info.rest_lat,
       info.rest_lng,
       radiusM,
       20
     );
+
+    const activeSameRest = this.env.BATCHING_ENABLED
+      ? await this.repo.findActiveSameRestaurantOrders(
+          info.restaurant_id,
+          orderId
+        )
+      : [];
+
+    const candidates = prioritizeBatchCandidates({
+      candidates: rawCandidates,
+      orderDrop:
+        info.drop_lat !== null && info.drop_lng !== null
+          ? { lat: info.drop_lat, lng: info.drop_lng }
+          : null,
+      activeSameRestaurantOrders: activeSameRest,
+    });
 
     const txRes = await this.db.withTransaction(async (client) => {
       const order = await this.repo.lockOrderForDispatch(client, orderId);
@@ -86,6 +103,7 @@ export class DispatchService {
           round: activeRound,
           radius_m: radiusM,
           surge: surgeApplied,
+          batched: candidate.batched,
         });
 
         return { action: 'OFFERED' as const, offerId };

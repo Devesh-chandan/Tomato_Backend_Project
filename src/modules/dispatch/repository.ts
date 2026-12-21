@@ -402,4 +402,34 @@ export class DispatchRepository {
     );
     return Number(res.rows[0]!.free);
   }
+
+  async findActiveSameRestaurantOrders(
+    restaurantId: string,
+    excludeOrderId: string
+  ): Promise<
+    Array<{
+      riderId: string;
+      dropLat: number | null;
+      dropLng: number | null;
+    }>
+  > {
+    const res = await this.db.query<{
+      rider_id: string;
+      drop_lat: number | null;
+      drop_lng: number | null;
+    }>(
+      `SELECT rider_id, drop_lat, drop_lng
+       FROM orders
+       WHERE restaurant_id = $1
+         AND id <> $2
+         AND status = 'READY'
+         AND rider_id IS NOT NULL`,
+      [restaurantId, excludeOrderId]
+    );
+    return res.rows.map((r) => ({
+      riderId: r.rider_id,
+      dropLat: r.drop_lat,
+      dropLng: r.drop_lng,
+    }));
+  }
 }
