@@ -39,7 +39,7 @@ export function registerPaymentRoutes(
             200: paymentWebhookResponseSchema,
           },
         },
-        validatorCompiler: () => () => ({ value: undefined }),
+        validatorCompiler: () => (data: unknown) => ({ value: data }),
       },
       async (req, reply) => {
         const rawSig = req.headers['x-signature'];
