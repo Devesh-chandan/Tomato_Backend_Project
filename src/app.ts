@@ -28,6 +28,8 @@ import { DispatchService } from './modules/dispatch/service.js';
 import { registerDispatchRoutes } from './modules/dispatch/routes.js';
 import { OpsService } from './modules/ops/service.js';
 import { registerOpsRoutes } from './modules/ops/routes.js';
+import { TrackingService } from './modules/tracking/service.js';
+import { registerTrackingRoutes } from './modules/tracking/routes.js';
 import { DispatchQueue } from './platform/queue.js';
 
 export interface AppDependencies {
@@ -234,6 +236,14 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   const opsService = new OpsService(deps.db);
   registerOpsRoutes(app, opsService, deps.env.JWT_SECRET);
+
+  const trackingService = new TrackingService(deps.db, locationsService);
+  registerTrackingRoutes(
+    app,
+    trackingService,
+    deps.redis,
+    deps.env.JWT_SECRET
+  );
 
   return app;
 }
