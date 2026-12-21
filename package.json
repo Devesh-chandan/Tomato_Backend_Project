@@ -7,13 +7,15 @@
     "dev": "tsx watch src/main.ts",
     "build": "tsc",
     "start": "node dist/main.js",
-    "lint": "eslint src tests",
+    "lint": "eslint src tests scripts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:race": "vitest run tests/race",
-    "migrate": "tsx src/platform/migrate.ts"
+    "migrate": "tsx src/platform/migrate.ts",
+    "simulate": "tsx scripts/simulate.ts",
+    "verify:contract": "tsx scripts/verify-contract.ts"
   },
   "dependencies": {
     "@fastify/swagger": "^9.4.2",
