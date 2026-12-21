@@ -20,6 +20,8 @@ import { EvalService } from './modules/eval/service.js';
 import { registerEvalRoutes } from './modules/eval/routes.js';
 import { OrdersService } from './modules/orders/service.js';
 import { registerOrderRoutes } from './modules/orders/routes.js';
+import { PaymentsService } from './modules/payments/service.js';
+import { registerPaymentRoutes } from './modules/payments/routes.js';
 
 export interface AppDependencies {
   env: Env;
@@ -188,6 +190,12 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   const ordersService = new OrdersService(deps.db);
   registerOrderRoutes(app, ordersService, deps.env.JWT_SECRET);
+
+  const paymentsService = new PaymentsService(
+    deps.db,
+    deps.env.PAYMENT_WEBHOOK_SECRET
+  );
+  registerPaymentRoutes(app, paymentsService, deps.env.JWT_SECRET);
 
   return app;
 }
