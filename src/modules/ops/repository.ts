@@ -108,4 +108,61 @@ export class OpsRepository {
     `);
     return res.rows;
   }
+
+  async getOverviewSnapshot() {
+    const [ordersRes, ridersRes, restaurantsRes, webhooksRes] = await Promise.all([
+      this.db.query<{
+        id: string;
+        customer_id: string;
+        restaurant_id: string;
+        rider_id: string | null;
+        status: string;
+        payment_status: string;
+        total: string;
+        drop_lat: number | null;
+        drop_lng: number | null;
+        created_at: Date;
+        ready_at: Date | null;
+        rest_lat: number;
+        rest_lng: number;
+      }>(`
+        SELECT o.id, o.customer_id, o.restaurant_id, o.rider_id, o.status,
+               o.payment_status, o.total, o.drop_lat, o.drop_lng, o.created_at, o.ready_at,
+               r.lat AS rest_lat, r.lng AS rest_lng
+        FROM orders o
+        JOIN restaurants r ON r.id = o.restaurant_id
+        ORDER BY o.created_at DESC
+        LIMIT 100
+      `),
+      this.db.query<{
+        id: string;
+        capacity: number;
+        load: number;
+        email: string;
+      }>(`
+        SELECT r.id, r.capacity, r.load, u.email
+        FROM riders r
+        JOIN users u ON u.id = r.id
+        ORDER BY r.load DESC, r.id ASC
+        LIMIT 100
+      `),
+      this.db.query<{
+        id: string;
+        lat: number;
+        lng: number;
+        prep_seconds: number;
+      }>('SELECT id, lat, lng, prep_seconds FROM restaurants LIMIT 50'),
+      this.db.query<{
+        event_id: string;
+        received_at: Date;
+      }>('SELECT event_id, received_at FROM webhook_events ORDER BY received_at DESC LIMIT 50'),
+    ]);
+
+    return {
+      orders: ordersRes.rows,
+      riders: ridersRes.rows,
+      restaurants: restaurantsRes.rows,
+      webhooks: webhooksRes.rows,
+    };
+  }
 }

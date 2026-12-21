@@ -1,0 +1,66 @@
+:root {
+  color-scheme: light;
+  --brand: #FF5A1F;
+  --primary: #F04416;
+  --primary-hover: #D9360B;
+  --primary-soft: #FFE8DE;
+  --primary-subtle: #FFF4EE;
+  --ink: #202321;
+  --ink-black: #000000;
+  --canvas: #F4F2ED;
+  --surface: #FFFFFF;
+  --surface-warm: #FAF9F6;
+  --surface-hover: #F0EEE9;
+  --surface-pressed: #E2E2E2;
+  --border: #E4E1DA;
+  --border-strong: #C9C5BC;
+  --text: #202321;
+  --text-secondary: #575C58;
+  --text-muted: #6C716C;
+  --text-inverse: #FFFFFF;
+  --success: #147D64;
+  --success-soft: #E2F4EC;
+  --warning: #986000;
+  --warning-soft: #FFF1CC;
+  --error: #C62F35;
+  --error-soft: #FDE8E8;
+  --info: #2463A5;
+  --info-soft: #E7F1FF;
+  --assigned: #7353B6;
+  --assigned-soft: #F0EAFE;
+  --in-transit: #C83B0B;
+  --idle: #646A66;
+  --idle-soft: #ECEEEB;
+
+  --map-land: #E9E6DF;
+  --map-block: #DEDAD2;
+  --map-road: #FFFFFF;
+  --map-road-edge: #D0CDC5;
+  --map-water: #C4DDE7;
+  --map-park: #D8E5D1;
+  --map-label: #72766F;
+  --map-route: #F04416;
+  --map-route-casing: #FFFFFF;
+  --map-route-inactive: #7A807C;
+  --map-traffic-slow: #D99800;
+  --map-traffic-jam: #C62F35;
+
+  --font-ui: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Sora', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 18px;
+  --radius-shell: 20px;
+  --radius-pill: 999px;
+
+  --shadow-panel: 0 4px 20px rgb(32 35 33 / 10%);
+  --shadow-popover: 0 8px 32px rgb(32 35 33 / 16%);
+  --focus-ring: 0 0 0 3px rgb(240 68 22 / 35%);
+
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

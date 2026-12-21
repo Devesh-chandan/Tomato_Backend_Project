@@ -34,6 +34,7 @@ import { GeminiLlmProvider } from './modules/support/llm.js';
 import { SupportService } from './modules/support/service.js';
 import { registerSupportRoutes } from './modules/support/routes.js';
 import { DispatchQueue } from './platform/queue.js';
+import { registerWebStaticRoutes } from './platform/static.js';
 
 export interface AppDependencies {
   env: Env;
@@ -198,7 +199,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
       deps.redis,
       deps.env.JWT_SECRET
     );
-    registerEvalRoutes(app, evalService);
+    registerEvalRoutes(app, evalService, deps.env.JWT_SECRET);
   }
 
   const queue = deps.queue ?? new DispatchQueue(deps.redis);
@@ -263,6 +264,8 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     llmProvider
   );
   registerSupportRoutes(app, supportService, deps.redis, deps.env.JWT_SECRET);
+
+  await registerWebStaticRoutes(app);
 
   return app;
 }

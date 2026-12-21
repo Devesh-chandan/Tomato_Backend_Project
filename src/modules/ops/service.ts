@@ -80,4 +80,58 @@ export class OpsService {
       delays: delays.filter((d) => d.delay_reason !== 'NOT_LATE'),
     };
   }
+
+  async getOverview() {
+    const [snapshot, invariants] = await Promise.all([
+      this.repo.getOverviewSnapshot(),
+      this.getInvariants(),
+    ]);
+
+    const ridersWithPos = await Promise.all(
+      snapshot.riders.map(async (r) => {
+        const pos = this.locations
+          ? await this.locations.getRiderPosition(r.id)
+          : null;
+        const online = this.locations
+          ? await this.locations.isRiderFresh(r.id)
+          : false;
+        return {
+          id: r.id,
+          email: r.email,
+          capacity: r.capacity,
+          load: r.load,
+          online,
+          lat: pos?.lat ?? null,
+          lng: pos?.lng ?? null,
+          speed_mps: pos?.speedMps ?? null,
+          updated_at: pos ? new Date(pos.updatedAtMs).toISOString() : null,
+        };
+      })
+    );
+
+    return {
+      invariants,
+      orders: snapshot.orders.map((o) => ({
+        id: o.id,
+        customer_id: o.customer_id,
+        restaurant_id: o.restaurant_id,
+        rider_id: o.rider_id,
+        status: o.status,
+        payment_status: o.payment_status,
+        total: Number(o.total),
+        drop_lat: o.drop_lat,
+        drop_lng: o.drop_lng,
+        rest_lat: o.rest_lat,
+        rest_lng: o.rest_lng,
+        created_at: o.created_at.toISOString(),
+        ready_at: o.ready_at ? o.ready_at.toISOString() : null,
+      })),
+      riders: ridersWithPos,
+      restaurants: snapshot.restaurants,
+      webhooks: snapshot.webhooks.map((w) => ({
+        event_id: w.event_id,
+        received_at: w.received_at.toISOString(),
+      })),
+    };
+  }
 }

@@ -74,4 +74,20 @@ export function registerOpsRoutes(
       return reply.status(200).send(result);
     }
   );
+
+  r.get(
+    '/api/ops/overview',
+    {
+      preHandler: [authenticate, requireRole('admin')],
+      schema: {
+        tags: ['Ops'],
+        summary: 'Get live fleet, orders, webhooks, and invariant snapshot',
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (_req, reply) => {
+      const result = await opsService.getOverview();
+      return reply.status(200).send(result);
+    }
+  );
 }
