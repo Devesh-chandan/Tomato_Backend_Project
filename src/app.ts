@@ -34,6 +34,7 @@ import { GeminiLlmProvider } from './modules/support/llm.js';
 import { SupportService } from './modules/support/service.js';
 import { registerSupportRoutes } from './modules/support/routes.js';
 import { DispatchQueue } from './platform/queue.js';
+import { createGlobalRateLimitHook } from './platform/rate-limit.js';
 import { registerWebStaticRoutes } from './platform/static.js';
 
 export interface AppDependencies {
@@ -57,6 +58,23 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+
+  // Baseline HTTP security headers
+  app.addHook('onSend', async (_req, reply) => {
+    void reply.header('X-Content-Type-Options', 'nosniff');
+    void reply.header('X-Frame-Options', 'DENY');
+    void reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  });
+
+  // Redis-backed fixed-window rate limiter
+  app.addHook(
+    'onRequest',
+    createGlobalRateLimitHook(deps.redis, {
+      enabled: deps.env.RATE_LIMIT_ENABLED,
+      maxRequests: deps.env.RATE_LIMIT_MAX,
+      windowSeconds: deps.env.RATE_LIMIT_WINDOW_S,
+    })
+  );
 
   await app.register(swagger, {
     openapi: {
@@ -245,6 +263,53 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
 
   const opsService = new OpsService(deps.db, locationsService);
   registerOpsRoutes(app, opsService, deps.env.JWT_SECRET);
+
+  // Prometheus-compatible metrics endpoint (free, zero external dependencies)
+  app.get('/metrics', async (_req, reply) => {
+    const [pgOk, redisOk, overview] = await Promise.all([
+      deps.db.healthCheck(),
+      checkRedisHealth(deps.redis),
+      opsService.getOverview().catch(() => null),
+    ]);
+
+    const activeOrders = overview
+      ? overview.orders.filter(
+          (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED'
+        ).length
+      : 0;
+    const deliveredOrders = overview
+      ? overview.orders.filter((o) => o.status === 'DELIVERED').length
+      : 0;
+    const onlineRiders = overview
+      ? overview.riders.filter((r) => r.online).length
+      : 0;
+    const violations = overview?.invariants.total_violations ?? 0;
+
+    const lines = [
+      '# HELP tomato_postgres_up PostgreSQL connectivity (1=up, 0=down)',
+      '# TYPE tomato_postgres_up gauge',
+      `tomato_postgres_up ${pgOk ? 1 : 0}`,
+      '# HELP tomato_redis_up Redis connectivity (1=up, 0=down)',
+      '# TYPE tomato_redis_up gauge',
+      `tomato_redis_up ${redisOk ? 1 : 0}`,
+      '# HELP tomato_orders_active Current non-terminal orders',
+      '# TYPE tomato_orders_active gauge',
+      `tomato_orders_active ${activeOrders}`,
+      '# HELP tomato_orders_delivered Delivered orders in overview',
+      '# TYPE tomato_orders_delivered gauge',
+      `tomato_orders_delivered ${deliveredOrders}`,
+      '# HELP tomato_riders_online Fresh online riders',
+      '# TYPE tomato_riders_online gauge',
+      `tomato_riders_online ${onlineRiders}`,
+      '# HELP tomato_invariant_violations_total Total safety invariant violations',
+      '# TYPE tomato_invariant_violations_total gauge',
+      `tomato_invariant_violations_total ${violations}`,
+    ];
+
+    return reply
+      .header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+      .send(`${lines.join('\n')}\n`);
+  });
 
   const trackingService = new TrackingService(deps.db, locationsService);
   registerTrackingRoutes(
