@@ -132,9 +132,31 @@ export function App() {
     };
   }, [adminToken, selectedOrderId, refreshOverview]);
 
+  // Keep seeded eval riders online and gently moving on the map
+  useEffect(() => {
+    if (!evalActors || evalActors.riders.length === 0) return;
+    const timer = setInterval(() => {
+      const ovRiders = snapshot?.riders ?? [];
+      evalActors.riders.forEach((actor, idx) => {
+        const current = ovRiders.find((r) => r.id === actor.id);
+        const baseLat = current?.lat ?? 12.9716 + ((idx % 3) - 1) * 0.004;
+        const baseLng = current?.lng ?? 77.5946 + (Math.floor(idx / 3) - 1) * 0.004;
+        void api
+          .pingRiderLocation(
+            actor.token,
+            actor.id,
+            baseLat + (Math.random() - 0.5) * 0.0008,
+            baseLng + (Math.random() - 0.5) * 0.0008
+          )
+          .catch(() => {});
+      });
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [evalActors, snapshot?.riders]);
+
   const handleSeedFleet = async () => {
     const seeded = await api.seedEvalActors({
-      riders: 6,
+      riders: 8,
       restaurants: 2,
       customers: 2,
       near: { lat: 12.9716, lng: 77.5946 },
@@ -239,7 +261,19 @@ export function App() {
                 setSelectedOrderId(id);
                 setSelectedRiderId(null);
               }}
-              onSelectRider={(id) => setSelectedRiderId(id)}
+              onSelectRider={(id) => {
+                setSelectedRiderId(id);
+                const riderOrder =
+                  snapshot?.orders.find(
+                    (o) =>
+                      o.rider_id === id &&
+                      o.status !== 'DELIVERED' &&
+                      o.status !== 'CANCELLED'
+                  ) ?? snapshot?.orders.find((o) => o.rider_id === id);
+                if (riderOrder) {
+                  setSelectedOrderId(riderOrder.id);
+                }
+              }}
               onSeedFleet={handleSeedFleet}
               onOpenNewOrder={() => setShowOrderModal(true)}
               onOrderAction={handleOrderAction}

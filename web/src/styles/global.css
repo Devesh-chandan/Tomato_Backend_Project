@@ -17,7 +17,7 @@ body,
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
-  background: var(--brand);
+  background: var(--canvas);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -45,12 +45,12 @@ body,
   }
 }
 
-/* Outer Tomato Brand Frame (14px on desktop, 0 on mobile) */
+/* Full-bleed Production App Frame */
 .app-frame {
   height: 100%;
   width: 100%;
-  padding: 14px;
-  background: var(--brand);
+  padding: 0;
+  background: var(--canvas);
   display: flex;
 }
 
@@ -59,10 +59,9 @@ body,
   min-width: 0;
   min-height: 0;
   background: var(--canvas);
-  border-radius: var(--radius-shell);
+  border-radius: 0;
   display: flex;
   overflow: hidden;
-  box-shadow: 0 12px 40px rgb(32 35 33 / 16%);
 }
 
 @media (max-width: 900px) {
@@ -266,9 +265,11 @@ body,
 
 /* Floating Panel Chrome */
 .panel {
-  background: var(--surface);
+  background: rgb(255 255 255 / 95%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--border);
+  border: 1px solid rgb(229 231 235 / 90%);
   box-shadow: var(--shadow-panel);
 }
 
@@ -349,8 +350,10 @@ body,
 }
 
 .toolbar-pill {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 95%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgb(229 231 235 / 90%);
   box-shadow: var(--shadow-panel);
   border-radius: var(--radius-pill);
   padding: 6px 14px;
@@ -375,8 +378,10 @@ body,
 .search-box input {
   padding-left: 36px;
   border-radius: var(--radius-pill);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 95%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgb(229 231 235 / 90%);
   box-shadow: var(--shadow-panel);
   min-height: 44px;
 }
@@ -530,12 +535,212 @@ body,
 
 .map-controls {
   position: absolute;
-  bottom: 14px;
+  bottom: 16px;
   left: 328px;
+  right: 320px;
   z-index: 11;
   display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.map-controls > * {
+  pointer-events: auto;
+}
+
+.map-fab-stack {
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgb(229 231 235 / 90%);
+  box-shadow: var(--shadow-panel);
+  border-radius: 14px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.map-fab-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.map-fab-btn:hover {
+  background: var(--surface-hover);
+}
+
+.map-fab-btn[data-active='true'] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+@keyframes map-pulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.map-rider-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: map-pulse 2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.map-route-flow {
+  animation: route-flow 1.2s linear infinite;
+}
+
+/* MapLibre Custom Markers & Uber-style Floating Callouts */
+.ml-marker-wrap {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ml-callout-pill {
+  position: absolute;
+  left: 18px;
+  top: -26px;
+  background: #FFFFFF;
+  color: #18181B;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 5px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgb(15 23 42 / 16%), 0 1px 3px rgb(15 23 42 / 8%);
+  border: 1px solid rgb(229 231 235 / 90%);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.ml-callout-pill--below {
+  top: 14px;
+  left: 18px;
+}
+
+.ml-pin-pickup {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #18181B;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 26%);
+  display: grid;
+  place-items: center;
+}
+
+.ml-pin-pickup::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #FFFFFF;
+}
+
+.ml-pin-drop {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  background: #18181B;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 26%);
+  display: grid;
+  place-items: center;
+}
+
+.ml-pin-drop::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  background: #FFFFFF;
+}
+
+.ml-pin-order-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  border: 2.5px solid #64748B;
+  box-shadow: 0 1px 4px rgb(15 23 42 / 18%);
+}
+
+.ml-rider-offline {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #71717A;
+  border: 2px solid #FFFFFF;
+  opacity: 0.6;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 15%);
+}
+
+.ml-rider-puck {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 25%);
+  display: grid;
+  place-items: center;
+  transition: transform 0.35s ease-out;
+}
+
+.ml-rider-puck--selected {
+  width: 28px;
+  height: 28px;
+  border-width: 3px;
+  background: #F04416;
+  box-shadow: 0 4px 14px rgb(240 68 22 / 40%);
+}
+
+.ml-rider-halo {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: rgb(240 68 22 / 20%);
+  animation: map-pulse 2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  background: rgb(255 255 255 / 72%) !important;
+  backdrop-filter: blur(6px);
+  border-radius: 6px 0 0 0;
 }
 
 @media (max-width: 1100px) {
@@ -547,6 +752,7 @@ body,
   }
   .map-controls {
     left: 288px;
+    right: 292px;
   }
 }
 
@@ -557,6 +763,7 @@ body,
   }
   .map-controls {
     left: 12px;
+    right: 12px;
   }
 }
 

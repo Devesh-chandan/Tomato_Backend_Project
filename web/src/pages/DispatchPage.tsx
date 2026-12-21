@@ -294,6 +294,7 @@ export function DispatchPage({
               }
             : null
         }
+        etaSeconds={sseSnapshot?.eta?.eta_seconds ?? null}
         onSelectOrder={onSelectOrder}
         onSelectRider={onSelectRider}
       />

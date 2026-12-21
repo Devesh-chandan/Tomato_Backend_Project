@@ -1,5 +1,22 @@
-import { useRef, useState } from 'react';
-import { Plus, Minus, LocateFixed } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Map as MapLibreMap,
+  Marker,
+  LngLatBounds,
+  type GeoJSONSource,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import {
+  Plus,
+  Minus,
+  LocateFixed,
+  Maximize2,
+  Navigation,
+  Eye,
+  EyeOff,
+  Compass,
+} from 'lucide-react';
 import type { OverviewOrder, OverviewRider } from '../types.ts';
 
 interface MapCanvasProps {
@@ -8,19 +25,151 @@ interface MapCanvasProps {
   selectedOrder: OverviewOrder | null;
   selectedRiderId: string | null;
   liveRiderPos: { lat: number; lng: number } | null;
+  etaSeconds?: number | null;
   onSelectOrder: (orderId: string) => void;
   onSelectRider: (riderId: string) => void;
 }
 
-const CENTER_LAT = 12.9716;
-const CENTER_LNG = 77.5946;
+interface LatLng {
+  lat: number;
+  lng: number;
+}
 
-function project(lat: number, lng: number): { x: number; y: number } {
-  // ~111km/deg scale mapped into SVG viewBox centered at (500, 360)
-  const scale = 22000;
+interface OsrmRoute {
+  coordinates: Array<[number, number]>;
+  distanceMeters: number;
+  durationSeconds: number;
+}
+
+const DEFAULT_CENTER: [number, number] = [77.5946, 12.9716];
+const DEFAULT_ZOOM = 14.5;
+
+const MAP_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-tiles': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '&copy; OpenStreetMap contributors',
+    },
+  },
+  layers: [
+    {
+      id: 'osm-tiles-layer',
+      type: 'raster',
+      source: 'osm-tiles',
+      minzoom: 0,
+      maxzoom: 19,
+      paint: {
+        'raster-saturation': -0.35,
+        'raster-contrast': -0.05,
+        'raster-brightness-min': 0.04,
+      },
+    },
+  ],
+};
+
+const routeCache = new Map<string, OsrmRoute>();
+
+function haversineKm(a: LatLng, b: LatLng): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+function bearingDegrees(from: LatLng, to: LatLng): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const toDeg = (rad: number) => (rad * 180) / Math.PI;
+  const lat1 = toRad(from.lat);
+  const lat2 = toRad(to.lat);
+  const dLng = toRad(to.lng - from.lng);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+async function fetchOsrmRoute(
+  from: LatLng,
+  to: LatLng,
+  signal: AbortSignal
+): Promise<OsrmRoute> {
+  const key = `${from.lat.toFixed(4)},${from.lng.toFixed(4)}->${to.lat.toFixed(4)},${to.lng.toFixed(4)}`;
+  const cached = routeCache.get(key);
+  if (cached) return cached;
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`OSRM ${res.status}`);
+    const data = (await res.json()) as {
+      routes?: Array<{
+        geometry?: { coordinates?: Array<[number, number]> };
+        distance?: number;
+        duration?: number;
+      }>;
+    };
+    const first = data.routes?.[0];
+    const coords = first?.geometry?.coordinates;
+    if (coords && coords.length >= 2) {
+      const route: OsrmRoute = {
+        coordinates: coords,
+        distanceMeters: first.distance ?? haversineKm(from, to) * 1000,
+        durationSeconds: first.duration ?? (haversineKm(from, to) / 22) * 3600,
+      };
+      routeCache.set(key, route);
+      return route;
+    }
+  } catch {
+    // Fall back to direct line if offline or aborted
+  }
+
+  const distKm = haversineKm(from, to);
   return {
-    x: 500 + (lng - CENTER_LNG) * scale,
-    y: 360 - (lat - CENTER_LAT) * scale,
+    coordinates: [
+      [from.lng, from.lat],
+      [to.lng, to.lat],
+    ],
+    distanceMeters: distKm * 1000,
+    durationSeconds: (distKm / 20) * 3600,
+  };
+}
+
+interface GeoJsonLineCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
+    geometry: {
+      type: 'LineString';
+      coordinates: Array<[number, number]>;
+    };
+  }>;
+}
+
+function makeEmptyFeatureCollection(): GeoJsonLineCollection {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+function makeLineFeatureCollection(
+  coordinates: Array<[number, number]>
+): GeoJsonLineCollection {
+  if (coordinates.length < 2) return makeEmptyFeatureCollection();
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates },
+      },
+    ],
   };
 }
 
@@ -30,65 +179,471 @@ export function MapCanvas({
   selectedOrder,
   selectedRiderId,
   liveRiderPos,
+  etaSeconds,
   onSelectOrder,
   onSelectRider,
 }: MapCanvasProps) {
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
-    null
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markersRef = useRef<Marker[]>([]);
+  const [mapReady, setMapReady] = useState(false);
+  const [showOffline, setShowOffline] = useState(true);
+  const [is3D, setIs3D] = useState(false);
+  const [activeOsrm, setActiveOsrm] = useState<OsrmRoute | null>(null);
+  const [upcomingOsrm, setUpcomingOsrm] = useState<OsrmRoute | null>(null);
+
+  const onSelectOrderRef = useRef(onSelectOrder);
+  const onSelectRiderRef = useRef(onSelectRider);
+  onSelectOrderRef.current = onSelectOrder;
+  onSelectRiderRef.current = onSelectRider;
+
+  // Initialize MapLibre GL JS
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new MapLibreMap({
+      container: containerRef.current,
+      style: MAP_STYLE,
+      center: DEFAULT_CENTER,
+      zoom: DEFAULT_ZOOM,
+      pitch: 0,
+      attributionControl: { compact: true },
+    });
+
+    map.on('load', () => {
+      map.addSource('route-upcoming', {
+        type: 'geojson',
+        data: makeEmptyFeatureCollection(),
+      });
+      map.addLayer({
+        id: 'route-upcoming-casing',
+        type: 'line',
+        source: 'route-upcoming',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 7 },
+      });
+      map.addLayer({
+        id: 'route-upcoming-line',
+        type: 'line',
+        source: 'route-upcoming',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#64748B',
+          'line-width': 3,
+          'line-dasharray': [2, 2],
+        },
+      });
+
+      map.addSource('route-active', {
+        type: 'geojson',
+        data: makeEmptyFeatureCollection(),
+      });
+      map.addLayer({
+        id: 'route-active-casing',
+        type: 'line',
+        source: 'route-active',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 9 },
+      });
+      map.addLayer({
+        id: 'route-active-line',
+        type: 'line',
+        source: 'route-active',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#18181B', 'line-width': 5 },
+      });
+      map.addLayer({
+        id: 'route-active-accent',
+        type: 'line',
+        source: 'route-active',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#F04416',
+          'line-width': 2.2,
+          'line-dasharray': [1.5, 2.5],
+        },
+      });
+
+      setMapReady(true);
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+  }, []);
+
+  // Resolve the active order for the selected rider (or fallback to selectedOrder)
+  const effectiveOrder = useMemo(() => {
+    if (selectedRiderId) {
+      const riderOrder =
+        orders.find(
+          (o) =>
+            o.rider_id === selectedRiderId &&
+            o.status !== 'DELIVERED' &&
+            o.status !== 'CANCELLED'
+        ) ?? orders.find((o) => o.rider_id === selectedRiderId);
+      if (riderOrder) return riderOrder;
+    }
+    return selectedOrder;
+  }, [selectedRiderId, selectedOrder, orders]);
+
+  const activeOrderRiderPos = useMemo<LatLng | null>(() => {
+    if (!effectiveOrder || !effectiveOrder.rider_id) return null;
+    if (liveRiderPos && effectiveOrder.id === selectedOrder?.id) {
+      return liveRiderPos;
+    }
+    const r = riders.find((x) => x.id === effectiveOrder.rider_id);
+    return r && r.lat !== null && r.lng !== null
+      ? { lat: r.lat, lng: r.lng }
+      : null;
+  }, [effectiveOrder, selectedOrder, liveRiderPos, riders]);
+
+  const restPos = useMemo<LatLng | null>(
+    () =>
+      effectiveOrder
+        ? { lat: effectiveOrder.rest_lat, lng: effectiveOrder.rest_lng }
+        : null,
+    [effectiveOrder]
   );
 
-  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if ((e.target as HTMLElement).closest('[data-marker]')) return;
-    dragRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-    };
-  };
+  const dropPos = useMemo<LatLng | null>(
+    () =>
+      effectiveOrder &&
+      effectiveOrder.drop_lat !== null &&
+      effectiveOrder.drop_lng !== null
+        ? { lat: effectiveOrder.drop_lat, lng: effectiveOrder.drop_lng }
+        : null,
+    [effectiveOrder]
+  );
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragRef.current) return;
-    setPan({
-      x: dragRef.current.origX + (e.clientX - dragRef.current.startX) / zoom,
-      y: dragRef.current.origY + (e.clientY - dragRef.current.startY) / zoom,
-    });
-  };
+  const targetForRider =
+    effectiveOrder?.status === 'PICKED_UP' ? dropPos : restPos;
 
-  const handlePointerUp = () => {
-    dragRef.current = null;
-  };
+  // Fetch road-snapped OSRM routes when endpoints change (with instant direct-line fallback)
+  useEffect(() => {
+    const controller = new AbortController();
 
-  const recenter = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
+    if (activeOrderRiderPos && targetForRider) {
+      const distKm = haversineKm(activeOrderRiderPos, targetForRider);
+      setActiveOsrm({
+        coordinates: [
+          [activeOrderRiderPos.lng, activeOrderRiderPos.lat],
+          [targetForRider.lng, targetForRider.lat],
+        ],
+        distanceMeters: distKm * 1000,
+        durationSeconds: (distKm / 20) * 3600,
+      });
+      void fetchOsrmRoute(activeOrderRiderPos, targetForRider, controller.signal).then(
+        (route) => {
+          if (!controller.signal.aborted) setActiveOsrm(route);
+        }
+      );
+    } else {
+      setActiveOsrm(null);
+    }
 
-  const activeOrderRiderPos =
-    selectedOrder && selectedOrder.rider_id
-      ? liveRiderPos ??
-        (() => {
-          const r = riders.find((x) => x.id === selectedOrder.rider_id);
-          return r && r.lat !== null && r.lng !== null
-            ? { lat: r.lat, lng: r.lng }
+    if (restPos && dropPos && effectiveOrder?.status !== 'PICKED_UP') {
+      const distKm = haversineKm(restPos, dropPos);
+      setUpcomingOsrm({
+        coordinates: [
+          [restPos.lng, restPos.lat],
+          [dropPos.lng, dropPos.lat],
+        ],
+        distanceMeters: distKm * 1000,
+        durationSeconds: (distKm / 20) * 3600,
+      });
+      void fetchOsrmRoute(restPos, dropPos, controller.signal).then((route) => {
+        if (!controller.signal.aborted) setUpcomingOsrm(route);
+      });
+    } else {
+      setUpcomingOsrm(null);
+    }
+
+    return () => controller.abort();
+  }, [
+    activeOrderRiderPos?.lat,
+    activeOrderRiderPos?.lng,
+    targetForRider?.lat,
+    targetForRider?.lng,
+    restPos?.lat,
+    restPos?.lng,
+    dropPos?.lat,
+    dropPos?.lng,
+    effectiveOrder?.status,
+  ]);
+
+  // Update GeoJSON route layers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const activeSrc = map.getSource('route-active') as
+      | GeoJSONSource
+      | undefined;
+    const upcomingSrc = map.getSource('route-upcoming') as
+      | GeoJSONSource
+      | undefined;
+
+    activeSrc?.setData(
+      activeOsrm
+        ? makeLineFeatureCollection(activeOsrm.coordinates)
+        : makeEmptyFeatureCollection()
+    );
+    upcomingSrc?.setData(
+      upcomingOsrm
+        ? makeLineFeatureCollection(upcomingOsrm.coordinates)
+        : makeEmptyFeatureCollection()
+    );
+  }, [mapReady, activeOsrm, upcomingOsrm]);
+
+  // Sync HTML markers (Riders, Pickup, Dropoff, Other Orders)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+
+    const created: Marker[] = [];
+
+    // 1. Offline Riders (bottom layer)
+    if (showOffline) {
+      for (const r of riders) {
+        if (r.lat === null || r.lng === null) continue;
+        const isSel =
+          selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
+        if (r.online || isSel) continue;
+
+        const el = document.createElement('div');
+        el.className = 'ml-marker-wrap';
+        el.title = `Rider #${r.id.slice(0, 6)} · Offline`;
+        el.innerHTML = '<div class="ml-rider-offline"></div>';
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onSelectRiderRef.current(r.id);
+        });
+        created.push(
+          new Marker({ element: el })
+            .setLngLat([r.lng, r.lat])
+            .addTo(map)
+        );
+      }
+    }
+
+    // 2. Non-selected active order dropoff pins
+    for (const o of orders) {
+      if (
+        o.id === effectiveOrder?.id ||
+        o.status === 'DELIVERED' ||
+        o.status === 'CANCELLED' ||
+        o.drop_lat === null ||
+        o.drop_lng === null
+      ) {
+        continue;
+      }
+      const el = document.createElement('div');
+      el.className = 'ml-marker-wrap';
+      el.title = `Order #${o.id.slice(0, 6)} · ${o.status}`;
+      el.innerHTML = '<div class="ml-pin-order-dot"></div>';
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onSelectOrderRef.current(o.id);
+      });
+      created.push(
+        new Marker({ element: el })
+          .setLngLat([o.drop_lng, o.drop_lat])
+          .addTo(map)
+      );
+    }
+
+    // 3. Online non-selected riders
+    for (const r of riders) {
+      if (r.lat === null || r.lng === null) continue;
+      const isSel =
+        selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
+      if (!r.online || isSel) continue;
+
+      const el = document.createElement('div');
+      el.className = 'ml-marker-wrap';
+      el.title = `Rider #${r.id.slice(0, 6)} · ${
+        r.load > 0 ? `Active (${r.load})` : 'Free'
+      }`;
+      const bg = r.load > 0 ? '#18181B' : '#10B981';
+      el.innerHTML = `
+        <div class="ml-rider-puck" style="background:${bg}">
+          <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+            <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
+          </svg>
+        </div>
+      `;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onSelectRiderRef.current(r.id);
+      });
+      created.push(
+        new Marker({ element: el })
+          .setLngLat([r.lng, r.lat])
+          .addTo(map)
+      );
+    }
+
+    // 4. Selected Pickup Pin + Callout
+    if (restPos) {
+      const el = document.createElement('div');
+      el.className = 'ml-marker-wrap';
+      el.innerHTML = `
+        <div class="ml-pin-pickup"></div>
+        <div class="ml-callout-pill">Pickup Spot</div>
+      `;
+      created.push(
+        new Marker({ element: el })
+          .setLngLat([restPos.lng, restPos.lat])
+          .addTo(map)
+      );
+    }
+
+    // 5. Selected Dropoff Pin + Callout
+    if (effectiveOrder && dropPos) {
+      const el = document.createElement('div');
+      el.className = 'ml-marker-wrap';
+      el.innerHTML = `
+        <div class="ml-pin-drop"></div>
+        <div class="ml-callout-pill">Drop · #${effectiveOrder.id.slice(0, 6)}</div>
+      `;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onSelectOrderRef.current(effectiveOrder.id);
+      });
+      created.push(
+        new Marker({ element: el })
+          .setLngLat([dropPos.lng, dropPos.lat])
+          .addTo(map)
+      );
+    }
+
+    // 6. Selected Rider Puck + Pulsing Halo + Live ETA/Distance Callout
+    for (const r of riders) {
+      if (r.lat === null || r.lng === null) continue;
+      const isSel =
+        selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
+      if (!isSel) continue;
+
+      const useLive =
+        effectiveOrder?.rider_id === r.id &&
+        effectiveOrder.id === selectedOrder?.id &&
+        liveRiderPos !== null;
+      const pos: LatLng = {
+        lat: useLive ? liveRiderPos!.lat : r.lat,
+        lng: useLive ? liveRiderPos!.lng : r.lng,
+      };
+      const angle = targetForRider ? bearingDegrees(pos, targetForRider) : 0;
+
+      const distKm =
+        activeOsrm && effectiveOrder?.rider_id === r.id
+          ? activeOsrm.distanceMeters / 1000
+          : targetForRider && effectiveOrder?.rider_id === r.id
+            ? haversineKm(pos, targetForRider)
             : null;
-        })()
-      : null;
+      const etaMins =
+        etaSeconds !== null && etaSeconds !== undefined
+          ? Math.max(1, Math.round(etaSeconds / 60))
+          : activeOsrm && effectiveOrder?.rider_id === r.id
+            ? Math.max(1, Math.round(activeOsrm.durationSeconds / 60))
+            : null;
 
-  const restPt = selectedOrder
-    ? project(selectedOrder.rest_lat, selectedOrder.rest_lng)
-    : null;
-  const dropPt =
-    selectedOrder &&
-    selectedOrder.drop_lat !== null &&
-    selectedOrder.drop_lng !== null
-      ? project(selectedOrder.drop_lat, selectedOrder.drop_lng)
-      : null;
-  const riderPt = activeOrderRiderPos
-    ? project(activeOrderRiderPos.lat, activeOrderRiderPos.lng)
-    : null;
+      const calloutText =
+        effectiveOrder?.rider_id === r.id
+          ? [
+              etaMins !== null ? `${etaMins} min` : null,
+              distKm !== null ? `${distKm.toFixed(1)} km` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'En route'
+          : `Rider #${r.id.slice(0, 6)} · Free`;
+
+      const el = document.createElement('div');
+      el.className = 'ml-marker-wrap';
+      el.innerHTML = `
+        <div class="ml-rider-halo"></div>
+        <div class="ml-rider-puck ml-rider-puck--selected" style="transform:rotate(${angle}deg)">
+          <svg width="13" height="13" viewBox="0 0 12 12" fill="none">
+            <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
+          </svg>
+        </div>
+        <div class="ml-callout-pill ml-callout-pill--below">${calloutText}</div>
+      `;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onSelectRiderRef.current(r.id);
+      });
+      created.push(
+        new Marker({ element: el })
+          .setLngLat([pos.lng, pos.lat])
+          .addTo(map)
+      );
+    }
+
+    markersRef.current = created;
+  }, [
+    riders,
+    orders,
+    effectiveOrder,
+    selectedOrder,
+    selectedRiderId,
+    liveRiderPos,
+    showOffline,
+    restPos,
+    dropPos,
+    targetForRider,
+    activeOsrm,
+    etaSeconds,
+  ]);
+
+  const recenter = useCallback(() => {
+    mapRef.current?.flyTo({
+      center: DEFAULT_CENTER,
+      zoom: DEFAULT_ZOOM,
+      pitch: is3D ? 45 : 0,
+      duration: 500,
+    });
+  }, [is3D]);
+
+  const fitToRoute = useCallback(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const pts = [restPos, dropPos, activeOrderRiderPos].filter(
+      (p): p is LatLng => p !== null
+    );
+    if (pts.length === 0) {
+      recenter();
+      return;
+    }
+    if (pts.length === 1) {
+      map.flyTo({ center: [pts[0]!.lng, pts[0]!.lat], zoom: 15.5, duration: 500 });
+      return;
+    }
+    const bounds = new LngLatBounds();
+    pts.forEach((p) => bounds.extend([p.lng, p.lat]));
+    map.fitBounds(bounds, {
+      padding: { top: 90, bottom: 90, left: 340, right: 340 },
+      maxZoom: 16,
+      duration: 600,
+    });
+  }, [restPos, dropPos, activeOrderRiderPos, recenter]);
+
+  const toggle3D = useCallback(() => {
+    setIs3D((prev) => {
+      const next = !prev;
+      mapRef.current?.easeTo({ pitch: next ? 48 : 0, duration: 400 });
+      return next;
+    });
+  }, []);
 
   return (
     <div
@@ -100,324 +655,44 @@ export function MapCanvas({
         overflow: 'hidden',
       }}
     >
-      <svg
-        viewBox="0 0 1000 720"
-        preserveAspectRatio="xMidYMid slice"
-        style={{
-          width: '100%',
-          height: '100%',
-          cursor: dragRef.current ? 'grabbing' : 'grab',
-          userSelect: 'none',
-        }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        role="img"
+      <div
+        ref={containerRef}
+        style={{ width: '100%', height: '100%' }}
         aria-label="Live dispatch city map"
-      >
-        <g
-          transform={`translate(500,360) scale(${zoom}) translate(${-500 + pan.x},${-360 + pan.y})`}
-        >
-          {/* Base city land */}
-          <rect x="-1000" y="-1000" width="3000" height="2720" fill="#E9E6DF" />
+      />
 
-          {/* Parks */}
-          <rect x="340" y="150" width="130" height="105" rx="14" fill="#D8E5D1" />
-          <rect x="575" y="420" width="145" height="110" rx="16" fill="#D8E5D1" />
-          <circle cx="240" cy="480" r="55" fill="#D8E5D1" />
-
-          {/* River / Water */}
-          <path
-            d="M -200 620 Q 180 560, 460 610 T 1180 550"
-            fill="none"
-            stroke="#C4DDE7"
-            strokeWidth="36"
-            strokeLinecap="round"
-          />
-
-          {/* City Building Blocks */}
-          {[
-            [180, 120, 90, 70],
-            [290, 120, 40, 70],
-            [490, 140, 110, 85],
-            [620, 140, 95, 85],
-            [200, 280, 110, 90],
-            [340, 280, 130, 90],
-            [500, 275, 95, 95],
-            [620, 275, 115, 95],
-            [340, 410, 110, 90],
-            [475, 410, 80, 90],
-          ].map(([x, y, w, h], idx) => (
-            <rect
-              key={idx}
-              x={x}
-              y={y}
-              width={w}
-              height={h}
-              rx="6"
-              fill="#DEDAD2"
-            />
-          ))}
-
-          {/* Road Grid (outer casing + white road) */}
-          <g stroke="#D0CDC5" strokeWidth="13" strokeLinecap="round" fill="none">
-            <path d="M -100 265 L 1100 265" />
-            <path d="M -100 390 L 1100 390" />
-            <path d="M -100 520 L 1100 520" />
-            <path d="M 325 -100 L 325 820" />
-            <path d="M 485 -100 L 485 820" />
-            <path d="M 605 -100 L 605 820" />
-            <path d="M 120 80 L 820 560" />
-          </g>
-          <g stroke="#FFFFFF" strokeWidth="10" strokeLinecap="round" fill="none">
-            <path d="M -100 265 L 1100 265" />
-            <path d="M -100 390 L 1100 390" />
-            <path d="M -100 520 L 1100 520" />
-            <path d="M 325 -100 L 325 820" />
-            <path d="M 485 -100 L 485 820" />
-            <path d="M 605 -100 L 605 820" />
-            <path d="M 120 80 L 820 560" />
-          </g>
-
-          {/* Street labels */}
-          <text x="510" y="254" fill="#72766F" fontSize="10" fontWeight="500">
-            MG ROAD
-          </text>
-          <text x="510" y="379" fill="#72766F" fontSize="10" fontWeight="500">
-            RESIDENCY RD
-          </text>
-          <text x="492" y="120" fill="#72766F" fontSize="10" fontWeight="500">
-            BRIGADE RD
-          </text>
-
-          {/* Selected Order Route */}
-          {restPt && dropPt && (
-            <g>
-              {riderPt && (
-                <>
-                  <line
-                    x1={riderPt.x}
-                    y1={riderPt.y}
-                    x2={
-                      selectedOrder?.status === 'PICKED_UP'
-                        ? dropPt.x
-                        : restPt.x
-                    }
-                    y2={
-                      selectedOrder?.status === 'PICKED_UP'
-                        ? dropPt.y
-                        : restPt.y
-                    }
-                    stroke="#FFFFFF"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={riderPt.x}
-                    y1={riderPt.y}
-                    x2={
-                      selectedOrder?.status === 'PICKED_UP'
-                        ? dropPt.x
-                        : restPt.x
-                    }
-                    y2={
-                      selectedOrder?.status === 'PICKED_UP'
-                        ? dropPt.y
-                        : restPt.y
-                    }
-                    stroke="#F04416"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                  />
-                </>
-              )}
-
-              {selectedOrder?.status !== 'PICKED_UP' && (
-                <>
-                  <line
-                    x1={restPt.x}
-                    y1={restPt.y}
-                    x2={dropPt.x}
-                    y2={dropPt.y}
-                    stroke="#FFFFFF"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                  />
-                  <line
-                    x1={restPt.x}
-                    y1={restPt.y}
-                    x2={dropPt.x}
-                    y2={dropPt.y}
-                    stroke="#7A807C"
-                    strokeWidth="3"
-                    strokeDasharray="6 6"
-                    strokeLinecap="round"
-                  />
-                </>
-              )}
-            </g>
-          )}
-
-          {/* Active Order Pins */}
-          {orders
-            .filter(
-              (o) =>
-                o.status !== 'DELIVERED' &&
-                o.status !== 'CANCELLED' &&
-                o.drop_lat !== null &&
-                o.drop_lng !== null
-            )
-            .slice(0, 25)
-            .map((o) => {
-              const pt = project(o.drop_lat!, o.drop_lng!);
-              const isSel = selectedOrder?.id === o.id;
-              return (
-                <g
-                  key={o.id}
-                  data-marker="true"
-                  transform={`translate(${pt.x},${pt.y})`}
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => onSelectOrder(o.id)}
-                >
-                  <circle
-                    r={isSel ? 11 : 7}
-                    fill={isSel ? '#202321' : '#FFFFFF'}
-                    stroke={isSel ? '#FFFFFF' : '#7A807C'}
-                    strokeWidth="2.5"
-                  />
-                  {isSel && (
-                    <text
-                      y="3.5"
-                      textAnchor="middle"
-                      fill="#FFFFFF"
-                      fontSize="9"
-                      fontWeight="700"
-                    >
-                      2
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-
-          {/* Selected Restaurant Stop 1 */}
-          {restPt && (
-            <g transform={`translate(${restPt.x},${restPt.y})`}>
-              <circle
-                r="11"
-                fill="#FFFFFF"
-                stroke="#F04416"
-                strokeWidth="3"
-              />
-              <text
-                y="3.5"
-                textAnchor="middle"
-                fill="#F04416"
-                fontSize="10"
-                fontWeight="700"
-              >
-                1
-              </text>
-            </g>
-          )}
-
-          {/* Rider Markers */}
-          {riders.map((r) => {
-            if (r.lat === null || r.lng === null) return null;
-            const useLive =
-              selectedOrder?.rider_id === r.id && liveRiderPos !== null;
-            const pt = project(
-              useLive ? liveRiderPos.lat : r.lat,
-              useLive ? liveRiderPos.lng : r.lng
-            );
-            const isSelected =
-              selectedRiderId === r.id || selectedOrder?.rider_id === r.id;
-
-            const fill = isSelected
-              ? '#F04416'
-              : !r.online
-                ? '#646A66'
-                : r.load > 0
-                  ? '#C83B0B'
-                  : '#147D64';
-
-            return (
-              <g
-                key={r.id}
-                data-marker="true"
-                transform={`translate(${pt.x},${pt.y})`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => onSelectRider(r.id)}
-              >
-                {isSelected && (
-                  <circle r="22" fill="rgb(240 68 22 / 18%)" />
-                )}
-                <circle
-                  r={isSelected ? 14 : 9}
-                  fill={fill}
-                  stroke="#FFFFFF"
-                  strokeWidth="2.5"
-                />
-                <circle r={isSelected ? 4 : 2.5} fill="#FFFFFF" />
-              </g>
-            );
-          })}
-        </g>
-      </svg>
-
-      {/* Bottom-left Map Controls & Legend */}
+      {/* Bottom Controls: Left Status Pill + Right Uber-style Vertical FAB Stack */}
       <div className="map-controls">
         <div
           className="toolbar-pill"
-          style={{ padding: '4px 6px', gap: 4, minHeight: 38 }}
-        >
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ border: 'none', width: 30, height: 30 }}
-            aria-label="Zoom in"
-            onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
-          >
-            <Plus size={15} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ border: 'none', width: 30, height: 30 }}
-            aria-label="Zoom out"
-            onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.25).toFixed(2)))}
-          >
-            <Minus size={15} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ border: 'none', width: 30, height: 30 }}
-            aria-label="Recenter map"
-            onClick={recenter}
-          >
-            <LocateFixed size={15} />
-          </button>
-        </div>
-
-        <div
-          className="toolbar-pill"
           style={{
-            padding: '4px 12px',
+            padding: '5px 14px',
             gap: 12,
             minHeight: 38,
             fontSize: 12,
             color: 'var(--text-secondary)',
           }}
         >
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontWeight: 600,
+              color: 'var(--text)',
+            }}
+          >
+            <Navigation size={13} color="var(--primary)" />
+            Live Street Map · OSRM
+          </span>
+          <span style={{ width: 1, height: 14, background: 'var(--border)' }} />
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span
               style={{
                 width: 8,
                 height: 8,
                 borderRadius: 999,
-                background: 'var(--success)',
+                background: '#10B981',
               }}
             />
             Free
@@ -431,7 +706,7 @@ export function MapCanvas({
                 background: 'var(--primary)',
               }}
             />
-            Selected
+            Active
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span
@@ -444,6 +719,72 @@ export function MapCanvas({
             />
             Offline
           </span>
+        </div>
+
+        <div className="map-fab-stack" aria-label="Map controls">
+          <button
+            type="button"
+            className="map-fab-btn"
+            data-active={!showOffline}
+            title={showOffline ? 'Hide offline riders' : 'Show offline riders'}
+            aria-label="Toggle offline riders"
+            onClick={() => setShowOffline((v) => !v)}
+          >
+            {showOffline ? <Eye size={16} /> : <EyeOff size={16} />}
+          </button>
+          <button
+            type="button"
+            className="map-fab-btn"
+            data-active={is3D}
+            title={is3D ? '2D top-down view' : '3D tilt view'}
+            aria-label="Toggle 3D tilt"
+            onClick={toggle3D}
+          >
+            <Compass size={16} />
+          </button>
+          <button
+            type="button"
+            className="map-fab-btn"
+            title="Fit active route"
+            aria-label="Fit active route"
+            onClick={fitToRoute}
+          >
+            <Maximize2 size={15} />
+          </button>
+          <div
+            style={{
+              height: 1,
+              background: 'var(--border)',
+              margin: '2px 4px',
+            }}
+          />
+          <button
+            type="button"
+            className="map-fab-btn"
+            title="Zoom in"
+            aria-label="Zoom in"
+            onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
+          >
+            <Plus size={16} />
+          </button>
+          <button
+            type="button"
+            className="map-fab-btn"
+            title="Zoom out"
+            aria-label="Zoom out"
+            onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
+          >
+            <Minus size={16} />
+          </button>
+          <button
+            type="button"
+            className="map-fab-btn"
+            title="Recenter map"
+            aria-label="Recenter map"
+            onClick={recenter}
+          >
+            <LocateFixed size={15} />
+          </button>
         </div>
       </div>
     </div>

@@ -1,6 +1,18 @@
-# Tomato Delivery & Dispatch Backend
+# Tomato_Backend_Project
 
-Real-time food delivery dispatch backend built with Node.js, TypeScript (strict), Fastify, PostgreSQL, Redis GEO, and BullMQ.
+Real-time food delivery dispatch backend and **Live Dispatch Command Center** built with Node.js, TypeScript (strict), Fastify, PostgreSQL, Redis GEO, BullMQ, React, MapLibre GL JS, and OSRM.
+
+## Live Dispatch Command Center (`web/`)
+
+- **Real-Time Map UI**: Powered by [MapLibre GL JS](https://maplibre.org/) with OpenStreetMap tiles, 3D tilt, and road-snapped routes + ETA via [OSRM](https://project-osrm.org/) (with automatic direct-line fallback).
+- **Live Fleet & Order Tracking**: Subscribes to `/api/orders/:id/track` (SSE) for real-time rider movement, directional heading pucks, `Pickup Spot` / `Drop` callouts, and live ETA updates.
+- **One-Click Simulation**: Use **Seed Fleet** and **New Order** directly in the Dispatch view to test end-to-end order placement, mock webhook payment, restaurant acceptance, and rider delivery.
+- **Multi-Page Ops Console**: Dispatch Map, Orders, Riders, Payments, AI Support, Analytics, and Settings.
+
+```bash
+# Run frontend dev server locally
+cd web && npm install && npm run dev
+```
 
 ## Architecture
 
