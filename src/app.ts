@@ -1,0 +1,172 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Redis } from 'ioredis';
+import type { Env } from './config/env.js';
+import type { Database } from './platform/db.js';
+import { checkRedisHealth } from './platform/redis.js';
+import { AppError, formatErrorResponse } from './platform/errors.js';
+import { buildLoggerOptions } from './platform/logger.js';
+
+export interface AppDependencies {
+  env: Env;
+  db: Database;
+  redis: Redis;
+}
+
+export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: buildLoggerOptions(deps.env),
+    genReqId: (req) => {
+      const headerId = req.headers['x-request-id'];
+      if (typeof headerId === 'string' && headerId.length > 0) {
+        return headerId;
+      }
+      return crypto.randomUUID();
+    },
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await app.register(swagger, {
+    openapi: {
+      info: {
+        title: 'Tomato Delivery & Dispatch API',
+        version: '1.0.0',
+        description:
+          'Real-time food delivery dispatch backend with Postgres-backed safety invariants.',
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            bearerFormat: 'JWT',
+          },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    const requestId = req.id;
+    if (err instanceof AppError) {
+      return reply
+        .status(err.statusCode)
+        .send(formatErrorResponse(err.code, err.message, requestId, err.details));
+    }
+
+    const fastifyErr = err as {
+      validation?: unknown;
+      statusCode?: number;
+      code?: string;
+      message?: string;
+    };
+
+    if (fastifyErr.validation) {
+      return reply
+        .status(400)
+        .send(
+          formatErrorResponse(
+            'VALIDATION_ERROR',
+            'Request validation failed',
+            requestId,
+            fastifyErr.validation
+          )
+        );
+    }
+
+    const statusCode = fastifyErr.statusCode ?? 500;
+    if (statusCode >= 500) {
+      req.log.error({ err }, 'Unhandled internal error');
+      return reply
+        .status(500)
+        .send(
+          formatErrorResponse(
+            'INTERNAL_ERROR',
+            'An unexpected error occurred',
+            requestId
+          )
+        );
+    }
+
+    return reply
+      .status(statusCode)
+      .send(
+        formatErrorResponse(
+          fastifyErr.code ?? 'REQUEST_ERROR',
+          fastifyErr.message ?? 'Request failed',
+          requestId
+        )
+      );
+  });
+
+  app.setNotFoundHandler((req, reply) => {
+    return reply
+      .status(404)
+      .send(
+        formatErrorResponse(
+          'NOT_FOUND',
+          `Route ${req.method} ${req.url} not found`,
+          req.id
+        )
+      );
+  });
+
+  app.get(
+    '/health',
+    {
+      schema: {
+        tags: ['System'],
+        summary: 'Health check',
+        response: {
+          200: z.object({
+            status: z.literal('ok'),
+            postgres: z.literal('ok'),
+            redis: z.literal('ok'),
+          }),
+          503: z.object({
+            status: z.literal('degraded'),
+            postgres: z.enum(['ok', 'down']),
+            redis: z.enum(['ok', 'down']),
+          }),
+        },
+      },
+    },
+    async (_req, reply) => {
+      const [pgOk, redisOk] = await Promise.all([
+        deps.db.healthCheck(),
+        checkRedisHealth(deps.redis),
+      ]);
+
+      if (!pgOk || !redisOk) {
+        return reply.status(503).send({
+          status: 'degraded',
+          postgres: pgOk ? 'ok' : 'down',
+          redis: redisOk ? 'ok' : 'down',
+        });
+      }
+
+      return reply.status(200).send({
+        status: 'ok',
+        postgres: 'ok',
+        redis: 'ok',
+      });
+    }
+  );
+
+  return app;
+}
