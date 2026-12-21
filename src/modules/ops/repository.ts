@@ -71,4 +71,41 @@ export class OpsRepository {
     );
     return res.rows;
   }
+
+  async getActiveOrdersForDelayClassification(): Promise<
+    Array<{
+      id: string;
+      status: string;
+      payment_status: string;
+      created_at: Date;
+      ready_at: Date | null;
+      prep_seconds: number;
+      rider_id: string | null;
+      expired_offers: string;
+      no_rider_events: string;
+    }>
+  > {
+    const res = await this.db.query<{
+      id: string;
+      status: string;
+      payment_status: string;
+      created_at: Date;
+      ready_at: Date | null;
+      prep_seconds: number;
+      rider_id: string | null;
+      expired_offers: string;
+      no_rider_events: string;
+    }>(`
+      SELECT o.id, o.status, o.payment_status, o.created_at, o.ready_at,
+             r.prep_seconds, o.rider_id,
+             (SELECT count(*) FROM offers f WHERE f.order_id = o.id AND f.status = 'EXPIRED') AS expired_offers,
+             (SELECT count(*) FROM order_events e WHERE e.order_id = o.id AND e.type = 'NO_RIDER') AS no_rider_events
+      FROM orders o
+      JOIN restaurants r ON r.id = o.restaurant_id
+      WHERE o.status NOT IN ('DELIVERED', 'CANCELLED')
+      ORDER BY o.created_at ASC
+      LIMIT 200
+    `);
+    return res.rows;
+  }
 }

@@ -30,6 +30,9 @@ import { OpsService } from './modules/ops/service.js';
 import { registerOpsRoutes } from './modules/ops/routes.js';
 import { TrackingService } from './modules/tracking/service.js';
 import { registerTrackingRoutes } from './modules/tracking/routes.js';
+import { GeminiLlmProvider } from './modules/support/llm.js';
+import { SupportService } from './modules/support/service.js';
+import { registerSupportRoutes } from './modules/support/routes.js';
 import { DispatchQueue } from './platform/queue.js';
 
 export interface AppDependencies {
@@ -234,7 +237,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerLocationRoutes(app, locationsService, deps.env.JWT_SECRET);
   registerDispatchRoutes(app, dispatchService, deps.env.JWT_SECRET);
 
-  const opsService = new OpsService(deps.db);
+  const opsService = new OpsService(deps.db, locationsService);
   registerOpsRoutes(app, opsService, deps.env.JWT_SECRET);
 
   const trackingService = new TrackingService(deps.db, locationsService);
@@ -244,6 +247,17 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     deps.redis,
     deps.env.JWT_SECRET
   );
+
+  const llmProvider = new GeminiLlmProvider(
+    deps.env.GEMINI_API_KEY,
+    deps.env.GEMINI_MODEL
+  );
+  const supportService = new SupportService(
+    deps.db,
+    locationsService,
+    llmProvider
+  );
+  registerSupportRoutes(app, supportService, deps.env.JWT_SECRET);
 
   return app;
 }

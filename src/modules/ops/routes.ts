@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { createAuthenticateHook, requireRole } from '../../platform/auth.js';
 import {
+  delaysResponseSchema,
   invariantsResponseSchema,
   timelineParamsSchema,
   timelineResponseSchema,
@@ -51,6 +52,25 @@ export function registerOpsRoutes(
     },
     async (req, reply) => {
       const result = await opsService.getOrderTimeline(req.params.id);
+      return reply.status(200).send(result);
+    }
+  );
+
+  r.get(
+    '/api/ops/delays',
+    {
+      preHandler: [authenticate, requireRole('admin')],
+      schema: {
+        tags: ['Ops'],
+        summary: 'List active orders with classified delay reasons',
+        security: [{ bearerAuth: [] }],
+        response: {
+          200: delaysResponseSchema,
+        },
+      },
+    },
+    async (_req, reply) => {
+      const result = await opsService.getDelays();
       return reply.status(200).send(result);
     }
   );

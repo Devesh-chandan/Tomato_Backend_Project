@@ -23,3 +23,13 @@ export const timelineResponseSchema = z.object({
     })
   ),
 });
+
+export const delaysResponseSchema = z.object({
+  delays: z.array(
+    z.object({
+      order_id: z.string().uuid(),
+      status: z.string(),
+      delay_reason: z.string(),
+    })
+  ),
+});
