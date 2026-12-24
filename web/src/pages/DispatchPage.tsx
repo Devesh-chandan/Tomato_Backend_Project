@@ -46,8 +46,8 @@ export function DispatchPage({
   selectedOrderId: string | null;
   selectedRiderId: string | null;
   sseSnapshot: TrackingSnapshot | null;
-  onSelectOrder: (id: string) => void;
-  onSelectRider: (id: string) => void;
+  onSelectOrder: (id: string | null) => void;
+  onSelectRider: (id: string | null) => void;
   onSeedFleet: () => Promise<void>;
   onOpenNewOrder: () => void;
   onOrderAction: (order: OverviewOrder, action: string) => Promise<void>;
@@ -65,7 +65,7 @@ export function DispatchPage({
   const invariants = snapshot?.invariants;
 
   const selectedOrder =
-    orders.find((o) => o.id === selectedOrderId) ?? orders[0] ?? null;
+    selectedOrderId ? orders.find((o) => o.id === selectedOrderId) ?? null : null;
   const selectedRider =
     riders.find((r) => r.id === (selectedRiderId ?? selectedOrder?.rider_id)) ??
     null;
@@ -258,16 +258,32 @@ export function DispatchPage({
               <h2 className="panel-title">Dispatch Queue</h2>
               <span className="chip chip-idle">{filteredOrders.length}</span>
             </div>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 28, height: 28 }}
-              aria-label="Hide dispatch queue"
-              title="Hide panel"
-              onClick={() => setShowQueue(false)}
-            >
-              <X size={14} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {(selectedOrderId || selectedRiderId) && (
+                <button
+                  type="button"
+                  className="btn btn-subtle btn-sm"
+                  style={{ minHeight: 26, padding: '0 9px', fontSize: 11.5 }}
+                  title="Deselect order and view all orders on map"
+                  onClick={() => {
+                    onSelectOrder(null);
+                    onSelectRider(null);
+                  }}
+                >
+                  All Map
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                aria-label="Hide dispatch queue"
+                title="Hide panel"
+                onClick={() => setShowQueue(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
 
           <div className="filter-tabs" role="tablist">
@@ -324,8 +340,8 @@ export function DispatchPage({
                     className="fleet-row"
                     data-selected={isSel}
                     onClick={() => {
-                      onSelectOrder(o.id);
-                      if (!showDetail) setShowDetail(true);
+                      onSelectOrder(isSel ? null : o.id);
+                      if (!isSel && !showDetail) setShowDetail(true);
                     }}
                   >
                     <div
@@ -422,7 +438,23 @@ export function DispatchPage({
               <h2 className="panel-title">Route & Status</h2>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              {selectedOrder && <OrderStatusChip status={selectedOrder.status} />}
+              {selectedOrder && (
+                <>
+                  <OrderStatusChip status={selectedOrder.status} />
+                  <button
+                    type="button"
+                    className="btn btn-subtle btn-sm"
+                    style={{ minHeight: 26, padding: '0 8px', fontSize: 11 }}
+                    title="Clear selection"
+                    onClick={() => {
+                      onSelectOrder(null);
+                      onSelectRider(null);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="icon-btn"

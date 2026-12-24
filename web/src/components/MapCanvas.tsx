@@ -26,8 +26,8 @@ interface MapCanvasProps {
   selectedRiderId: string | null;
   liveRiderPos: { lat: number; lng: number } | null;
   etaSeconds?: number | null;
-  onSelectOrder: (orderId: string) => void;
-  onSelectRider: (riderId: string) => void;
+  onSelectOrder: (orderId: string | null) => void;
+  onSelectRider: (riderId: string | null) => void;
 }
 
 interface LatLng {
@@ -274,6 +274,10 @@ export function MapCanvas({
 
     map.on('style.load', setupRouteLayers);
     map.on('load', setupRouteLayers);
+    map.on('click', () => {
+      onSelectOrderRef.current(null);
+      onSelectRiderRef.current(null);
+    });
     if (map.isStyleLoaded()) {
       setupRouteLayers();
     }

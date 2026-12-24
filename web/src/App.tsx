@@ -40,6 +40,7 @@ export function App() {
   const [showOrderModal, setShowOrderModal] = useState(false);
   const ridersRef = useRef<OverviewRider[]>([]);
   ridersRef.current = snapshot?.riders ?? [];
+  const hasAutoSelectedRef = useRef(false);
 
   useEffect(() => {
     void api
@@ -63,7 +64,10 @@ export function App() {
       setDelays(dl.delays);
       setConnState('live');
       setLastUpdated(new Date());
-      setSelectedOrderId((prev) => prev ?? ov.orders[0]?.id ?? null);
+      if (!hasAutoSelectedRef.current && ov.orders[0]) {
+        hasAutoSelectedRef.current = true;
+        setSelectedOrderId((prev) => prev ?? ov.orders[0]?.id ?? null);
+      }
     } catch {
       setConnState('reconnecting');
     }
@@ -373,11 +377,13 @@ export function App() {
               selectedRiderId={selectedRiderId}
               sseSnapshot={sseSnapshot}
               onSelectOrder={(id) => {
+                hasAutoSelectedRef.current = true;
                 setSelectedOrderId(id);
                 setSelectedRiderId(null);
               }}
               onSelectRider={(id) => {
                 setSelectedRiderId(id);
+                if (!id) return;
                 const riderOrder =
                   snapshot?.orders.find(
                     (o) =>
@@ -386,6 +392,7 @@ export function App() {
                       o.status !== 'CANCELLED'
                   ) ?? snapshot?.orders.find((o) => o.rider_id === id);
                 if (riderOrder) {
+                  hasAutoSelectedRef.current = true;
                   setSelectedOrderId(riderOrder.id);
                 }
               }}
