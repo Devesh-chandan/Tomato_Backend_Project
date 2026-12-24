@@ -178,11 +178,6 @@ export function App() {
             nextLat = baseLat + (dLat / dist) * step;
             nextLng = baseLng + (dLng / dist) * step;
           }
-        } else {
-          // Gentle cruise for free riders
-          const angle = Date.now() / 8000 + idx * 1.1;
-          nextLat = baseLat + Math.cos(angle) * 0.00018;
-          nextLng = baseLng + Math.sin(angle) * 0.00018;
         }
 
         void api
