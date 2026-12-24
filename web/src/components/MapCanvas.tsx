@@ -173,6 +173,13 @@ function makeLineFeatureCollection(
   };
 }
 
+interface AnimatedRiderMarker {
+  marker: Marker;
+  el: HTMLDivElement;
+  pos: LatLng;
+  animFrame?: number;
+}
+
 export function MapCanvas({
   riders,
   orders,
@@ -186,6 +193,7 @@ export function MapCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const riderMarkersRef = useRef<Map<string, AnimatedRiderMarker>>(new Map());
   const [mapReady, setMapReady] = useState(false);
   const [showOffline, setShowOffline] = useState(true);
   const [is3D, setIs3D] = useState(false);
@@ -287,6 +295,13 @@ export function MapCanvas({
     return () => {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
+      riderMarkersRef.current.forEach((entry) => {
+        if (entry.animFrame !== undefined) {
+          cancelAnimationFrame(entry.animFrame);
+        }
+        entry.marker.remove();
+      });
+      riderMarkersRef.current.clear();
       map.remove();
       mapRef.current = null;
       setMapReady(false);
@@ -430,7 +445,7 @@ export function MapCanvas({
     );
   }, [mapReady, activeOsrm, upcomingOsrm]);
 
-  // Sync HTML markers (Riders, Pickup, Dropoff, Other Orders)
+  // Sync Static Markers (Pickup, Dropoff, Other Orders)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -440,31 +455,7 @@ export function MapCanvas({
 
     const created: Marker[] = [];
 
-    // 1. Offline Riders (bottom layer)
-    if (showOffline) {
-      for (const r of riders) {
-        if (r.lat === null || r.lng === null) continue;
-        const isSel =
-          selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
-        if (r.online || isSel) continue;
-
-        const el = document.createElement('div');
-        el.className = 'ml-marker-wrap';
-        el.title = `Rider #${r.id.slice(0, 6)} · Offline`;
-        el.innerHTML = '<div class="ml-rider-offline"></div>';
-        el.addEventListener('click', (e) => {
-          e.stopPropagation();
-          onSelectRiderRef.current(r.id);
-        });
-        created.push(
-          new Marker({ element: el })
-            .setLngLat([r.lng, r.lat])
-            .addTo(map)
-        );
-      }
-    }
-
-    // 2. Non-selected active order dropoff pins
+    // 1. Non-selected active order dropoff pins
     for (const o of orders) {
       if (
         o.id === effectiveOrder?.id ||
@@ -490,38 +481,7 @@ export function MapCanvas({
       );
     }
 
-    // 3. Online non-selected riders
-    for (const r of riders) {
-      if (r.lat === null || r.lng === null) continue;
-      const isSel =
-        selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
-      if (!r.online || isSel) continue;
-
-      const el = document.createElement('div');
-      el.className = 'ml-marker-wrap';
-      el.title = `Rider #${r.id.slice(0, 6)} · ${
-        r.load > 0 ? `Active (${r.load})` : 'Free'
-      }`;
-      const bg = r.load > 0 ? '#18181B' : '#10B981';
-      el.innerHTML = `
-        <div class="ml-rider-puck" style="background:${bg}">
-          <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
-            <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
-          </svg>
-        </div>
-      `;
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onSelectRiderRef.current(r.id);
-      });
-      created.push(
-        new Marker({ element: el })
-          .setLngLat([r.lng, r.lat])
-          .addTo(map)
-      );
-    }
-
-    // 4. Selected Pickup Pin + Callout
+    // 2. Selected Pickup Pin + Callout
     if (restPos) {
       const el = document.createElement('div');
       el.className = 'ml-marker-wrap';
@@ -536,7 +496,7 @@ export function MapCanvas({
       );
     }
 
-    // 5. Selected Dropoff Pin + Callout
+    // 3. Selected Dropoff Pin + Callout
     if (effectiveOrder && dropPos) {
       const el = document.createElement('div');
       el.className = 'ml-marker-wrap';
@@ -555,72 +515,160 @@ export function MapCanvas({
       );
     }
 
-    // 6. Selected Rider Puck + Pulsing Halo + Live ETA/Distance Callout
+    markersRef.current = created;
+  }, [orders, effectiveOrder, restPos, dropPos]);
+
+  // Sync Persistent Rider Markers with 60fps requestAnimationFrame interpolation
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const activeIds = new Set<string>();
+
     for (const r of riders) {
       if (r.lat === null || r.lng === null) continue;
       const isSel =
         selectedRiderId === r.id || effectiveOrder?.rider_id === r.id;
-      if (!isSel) continue;
+      if (!showOffline && !r.online && !isSel) continue;
+
+      activeIds.add(r.id);
 
       const useLive =
         effectiveOrder?.rider_id === r.id &&
         effectiveOrder.id === selectedOrder?.id &&
         liveRiderPos !== null;
-      const pos: LatLng = {
+      const targetPos: LatLng = {
         lat: useLive ? liveRiderPos!.lat : r.lat,
         lng: useLive ? liveRiderPos!.lng : r.lng,
       };
-      const angle = targetForRider ? bearingDegrees(pos, targetForRider) : 0;
 
-      const distKm =
-        activeOsrm && effectiveOrder?.rider_id === r.id
-          ? activeOsrm.distanceMeters / 1000
-          : targetForRider && effectiveOrder?.rider_id === r.id
-            ? haversineKm(pos, targetForRider)
-            : null;
-      const etaMins =
-        etaSeconds !== null && etaSeconds !== undefined
-          ? Math.max(1, Math.round(etaSeconds / 60))
-          : activeOsrm && effectiveOrder?.rider_id === r.id
-            ? Math.max(1, Math.round(activeOsrm.durationSeconds / 60))
-            : null;
+      let html = '';
+      let title = '';
+      let zIndex = '1';
 
-      const calloutText =
-        effectiveOrder?.rider_id === r.id
-          ? [
-              etaMins !== null ? `${etaMins} min` : null,
-              distKm !== null ? `${distKm.toFixed(1)} km` : null,
-            ]
-              .filter(Boolean)
-              .join(' · ') || 'En route'
-          : `Rider #${r.id.slice(0, 6)} · Free`;
+      if (isSel) {
+        const angle = targetForRider
+          ? bearingDegrees(targetPos, targetForRider)
+          : 0;
+        const distKm =
+          activeOsrm && effectiveOrder?.rider_id === r.id
+            ? activeOsrm.distanceMeters / 1000
+            : targetForRider && effectiveOrder?.rider_id === r.id
+              ? haversineKm(targetPos, targetForRider)
+              : null;
+        const etaMins =
+          etaSeconds !== null && etaSeconds !== undefined
+            ? Math.max(1, Math.round(etaSeconds / 60))
+            : activeOsrm && effectiveOrder?.rider_id === r.id
+              ? Math.max(1, Math.round(activeOsrm.durationSeconds / 60))
+              : null;
 
-      const el = document.createElement('div');
-      el.className = 'ml-marker-wrap';
-      el.innerHTML = `
-        <div class="ml-rider-halo"></div>
-        <div class="ml-rider-puck ml-rider-puck--selected" style="transform:rotate(${angle}deg)">
-          <svg width="13" height="13" viewBox="0 0 12 12" fill="none">
-            <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
-          </svg>
-        </div>
-        <div class="ml-callout-pill ml-callout-pill--below">${calloutText}</div>
-      `;
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onSelectRiderRef.current(r.id);
-      });
-      created.push(
-        new Marker({ element: el })
-          .setLngLat([pos.lng, pos.lat])
-          .addTo(map)
-      );
+        const calloutText =
+          effectiveOrder?.rider_id === r.id
+            ? [
+                etaMins !== null ? `${etaMins} min` : null,
+                distKm !== null ? `${distKm.toFixed(1)} km` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'En route'
+            : `Rider #${r.id.slice(0, 6)} · Free`;
+
+        title = `Rider #${r.id.slice(0, 6)} · Selected`;
+        zIndex = '20';
+        html = `
+          <div class="ml-rider-halo"></div>
+          <div class="ml-rider-puck ml-rider-puck--selected" style="transform:rotate(${angle}deg)">
+            <svg width="13" height="13" viewBox="0 0 12 12" fill="none">
+              <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
+            </svg>
+          </div>
+          <div class="ml-callout-pill ml-callout-pill--below">${calloutText}</div>
+        `;
+      } else if (!r.online) {
+        title = `Rider #${r.id.slice(0, 6)} · Offline`;
+        zIndex = '1';
+        html = '<div class="ml-rider-offline"></div>';
+      } else {
+        const bg = r.load > 0 ? '#18181B' : '#10B981';
+        title = `Rider #${r.id.slice(0, 6)} · ${
+          r.load > 0 ? `Active (${r.load})` : 'Free'
+        }`;
+        zIndex = '5';
+        html = `
+          <div class="ml-rider-puck" style="background:${bg}">
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+              <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
+            </svg>
+          </div>
+        `;
+      }
+
+      const existing = riderMarkersRef.current.get(r.id);
+      if (!existing) {
+        const el = document.createElement('div');
+        el.className = 'ml-marker-wrap';
+        el.title = title;
+        el.style.zIndex = zIndex;
+        el.innerHTML = html;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onSelectRiderRef.current(r.id);
+        });
+        const marker = new Marker({ element: el })
+          .setLngLat([targetPos.lng, targetPos.lat])
+          .addTo(map);
+        riderMarkersRef.current.set(r.id, { marker, el, pos: targetPos });
+      } else {
+        existing.el.title = title;
+        existing.el.style.zIndex = zIndex;
+        if (existing.el.innerHTML !== html) {
+          existing.el.innerHTML = html;
+        }
+
+        const startLat = existing.pos.lat;
+        const startLng = existing.pos.lng;
+        if (
+          Math.abs(targetPos.lat - startLat) > 1e-6 ||
+          Math.abs(targetPos.lng - startLng) > 1e-6
+        ) {
+          if (existing.animFrame !== undefined) {
+            cancelAnimationFrame(existing.animFrame);
+          }
+          const startTime = performance.now();
+          const durationMs = 1600;
+
+          const step = (now: number) => {
+            const t = Math.min(1, (now - startTime) / durationMs);
+            // Smooth ease-out
+            const ease = 1 - (1 - t) * (1 - t);
+            const curLat = startLat + (targetPos.lat - startLat) * ease;
+            const curLng = startLng + (targetPos.lng - startLng) * ease;
+            existing.pos = { lat: curLat, lng: curLng };
+            existing.marker.setLngLat([curLng, curLat]);
+            if (t < 1) {
+              existing.animFrame = requestAnimationFrame(step);
+            } else {
+              existing.animFrame = undefined;
+            }
+          };
+
+          existing.animFrame = requestAnimationFrame(step);
+        }
+      }
     }
 
-    markersRef.current = created;
+    // Remove riders no longer present or hidden
+    for (const [id, entry] of riderMarkersRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        if (entry.animFrame !== undefined) {
+          cancelAnimationFrame(entry.animFrame);
+        }
+        entry.marker.remove();
+        riderMarkersRef.current.delete(id);
+      }
+    }
   }, [
     riders,
-    orders,
     effectiveOrder,
     selectedOrder,
     selectedRiderId,

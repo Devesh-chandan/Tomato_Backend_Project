@@ -40,6 +40,8 @@ export function App() {
   const [showOrderModal, setShowOrderModal] = useState(false);
   const ridersRef = useRef<OverviewRider[]>([]);
   ridersRef.current = snapshot?.riders ?? [];
+  const ordersRef = useRef<OverviewOrder[]>([]);
+  ordersRef.current = snapshot?.orders ?? [];
   const hasAutoSelectedRef = useRef(false);
 
   useEffect(() => {
@@ -138,26 +140,57 @@ export function App() {
     };
   }, [adminToken, selectedOrderId, refreshOverview]);
 
-  // Keep seeded eval riders online and gently moving on the map
+  // Keep seeded eval riders online and smoothly moving toward their targets every 2.5s
   useEffect(() => {
     if (!evalActors || evalActors.riders.length === 0) return;
     const pingAll = () => {
       const ovRiders = ridersRef.current;
+      const ovOrders = ordersRef.current;
       evalActors.riders.forEach((actor, idx) => {
         const current = ovRiders.find((r) => r.id === actor.id);
         const baseLat = current?.lat ?? 12.9716 + ((idx % 3) - 1) * 0.004;
         const baseLng = current?.lng ?? 77.5946 + (Math.floor(idx / 3) - 1) * 0.004;
+
+        const activeOrder = ovOrders.find(
+          (o) =>
+            o.rider_id === actor.id &&
+            o.status !== 'DELIVERED' &&
+            o.status !== 'CANCELLED'
+        );
+
+        let nextLat = baseLat;
+        let nextLng = baseLng;
+
+        if (activeOrder) {
+          const targetLat =
+            activeOrder.status === 'PICKED_UP' && activeOrder.drop_lat !== null
+              ? activeOrder.drop_lat
+              : activeOrder.rest_lat;
+          const targetLng =
+            activeOrder.status === 'PICKED_UP' && activeOrder.drop_lng !== null
+              ? activeOrder.drop_lng
+              : activeOrder.rest_lng;
+          const dLat = targetLat - baseLat;
+          const dLng = targetLng - baseLng;
+          const dist = Math.hypot(dLat, dLng);
+          if (dist > 0.00025) {
+            const step = Math.min(0.00035, dist * 0.25);
+            nextLat = baseLat + (dLat / dist) * step;
+            nextLng = baseLng + (dLng / dist) * step;
+          }
+        } else {
+          // Gentle cruise for free riders
+          const angle = Date.now() / 8000 + idx * 1.1;
+          nextLat = baseLat + Math.cos(angle) * 0.00018;
+          nextLng = baseLng + Math.sin(angle) * 0.00018;
+        }
+
         void api
-          .pingRiderLocation(
-            actor.token,
-            actor.id,
-            baseLat + (Math.random() - 0.5) * 0.0008,
-            baseLng + (Math.random() - 0.5) * 0.0008
-          )
+          .pingRiderLocation(actor.token, actor.id, nextLat, nextLng)
           .catch(() => {});
       });
     };
-    const timer = setInterval(pingAll, 15000);
+    const timer = setInterval(pingAll, 2500);
     return () => clearInterval(timer);
   }, [evalActors]);
 
