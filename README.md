@@ -2,7 +2,7 @@
 
 > Real-time order dispatch and live tracking backend with database-enforced concurrency invariants and a MapLibre dispatch command center.
 
-[Live API](http://localhost:3000) | [Swagger Docs](http://localhost:3000/docs) | [Contract Assumptions](docs/decisions/001-contract-assumptions.md)
+[Live API](http://localhost:3000) | [Swagger Docs](http://localhost:3000/docs) | [Architecture](ARCHITECTURE.md) | [Deployment Guide](docs/DEPLOYMENT.md) | [Contract Assumptions](docs/decisions/001-contract-assumptions.md)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7_Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-22_LTS-339933?style=flat-square&logo=nodedotjs&logoColor=white)
@@ -87,7 +87,7 @@ flowchart LR
 3. The worker queries Redis `GEOSEARCH`, filters stale riders, then runs a short Postgres transaction locking `orders` → `riders` to issue an offer.
 4. Rider GPS pings update Redis GEO and publish to `order:{id}`, which the API streams to connected SSE clients.
 
-> Detailed design notes and contract decisions are documented in [Tomato Live implementation plan.md](Tomato%20Live%20implementation%20plan.md) and [docs/decisions/001-contract-assumptions.md](docs/decisions/001-contract-assumptions.md).
+> Deep-dive architecture, concurrency proofs, and walkthrough answers are in [ARCHITECTURE.md](ARCHITECTURE.md). Contract decisions are in [docs/decisions/001-contract-assumptions.md](docs/decisions/001-contract-assumptions.md).
 
 ---
 
@@ -220,7 +220,7 @@ Interactive OpenAPI documentation is available at `/docs`.
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/eval/actors` | Seed riders, restaurants, and customers (`EVAL_HOOKS_ENABLED=true`) |
-| `GET` | `/api/eval/admin-token` | Issue an admin JWT for local evaluation (`EVAL_HOOKS_ENABLED=true`) |
+| `POST` | `/api/eval/admin-token` | Issue an admin JWT for local ops/eval (`EVAL_HOOKS_ENABLED=true`) |
 | `GET` | `/api/ops/overview` | Live orders, riders, and invariant counts |
 | `GET` | `/api/ops/invariants` | Live audit of safety invariant violations |
 | `GET` | `/api/ops/delays` | Delay classification for active orders |
@@ -384,6 +384,7 @@ npm run test:race          # Requires Docker
 
 ## 14. Deployment
 
+- **Full Deployment Guide:** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for step-by-step Railway, Render, optional Vercel, and VPS instructions.
 - **Hosting Infrastructure:** Containerized via multi-stage [Dockerfile](Dockerfile) (`builder`, `web-builder`, `runner`) and orchestrated with [docker-compose.yml](docker-compose.yml).
 - **Reverse Proxy:** Caddy (`Caddyfile`) proxies `:80`/`:443` to `api:3000` with `flush_interval -1` for SSE.
 - **Worker Configuration:** `worker` service runs `ROLE=worker` with `replicas: 2` to validate multi-worker concurrency.

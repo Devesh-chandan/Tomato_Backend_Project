@@ -177,6 +177,7 @@ interface AnimatedRiderMarker {
   marker: Marker;
   el: HTMLDivElement;
   pos: LatLng;
+  heading: number;
   animFrame?: number;
 }
 
@@ -542,6 +543,16 @@ export function MapCanvas({
         lng: useLive ? liveRiderPos!.lng : r.lng,
       };
 
+      const existing = riderMarkersRef.current.get(r.id);
+      let heading = existing?.heading ?? 0;
+      if (
+        existing &&
+        (Math.abs(targetPos.lat - existing.pos.lat) > 1e-5 ||
+          Math.abs(targetPos.lng - existing.pos.lng) > 1e-5)
+      ) {
+        heading = bearingDegrees(existing.pos, targetPos);
+      }
+
       let html = '';
       let title = '';
       let zIndex = '1';
@@ -549,7 +560,7 @@ export function MapCanvas({
       if (isSel) {
         const angle = targetForRider
           ? bearingDegrees(targetPos, targetForRider)
-          : 0;
+          : heading;
         const distKm =
           activeOsrm && effectiveOrder?.rider_id === r.id
             ? activeOsrm.distanceMeters / 1000
@@ -595,7 +606,7 @@ export function MapCanvas({
         }`;
         zIndex = '5';
         html = `
-          <div class="ml-rider-puck" style="background:${bg}">
+          <div class="ml-rider-puck" style="background:${bg};transform:rotate(${heading}deg)">
             <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
               <path d="M6 1L10.5 10.5L6 8L1.5 10.5L6 1Z" fill="#FFFFFF"/>
             </svg>
@@ -603,7 +614,6 @@ export function MapCanvas({
         `;
       }
 
-      const existing = riderMarkersRef.current.get(r.id);
       if (!existing) {
         const el = document.createElement('div');
         el.className = 'ml-marker-wrap';
@@ -617,8 +627,14 @@ export function MapCanvas({
         const marker = new Marker({ element: el })
           .setLngLat([targetPos.lng, targetPos.lat])
           .addTo(map);
-        riderMarkersRef.current.set(r.id, { marker, el, pos: targetPos });
+        riderMarkersRef.current.set(r.id, {
+          marker,
+          el,
+          pos: targetPos,
+          heading,
+        });
       } else {
+        existing.heading = heading;
         existing.el.title = title;
         existing.el.style.zIndex = zIndex;
         if (existing.el.innerHTML !== html) {
@@ -635,14 +651,12 @@ export function MapCanvas({
             cancelAnimationFrame(existing.animFrame);
           }
           const startTime = performance.now();
-          const durationMs = 1600;
+          const durationMs = 1800;
 
           const step = (now: number) => {
             const t = Math.min(1, (now - startTime) / durationMs);
-            // Smooth ease-out
-            const ease = 1 - (1 - t) * (1 - t);
-            const curLat = startLat + (targetPos.lat - startLat) * ease;
-            const curLng = startLng + (targetPos.lng - startLng) * ease;
+            const curLat = startLat + (targetPos.lat - startLat) * t;
+            const curLng = startLng + (targetPos.lng - startLng) * t;
             existing.pos = { lat: curLat, lng: curLng };
             existing.marker.setLngLat([curLng, curLat]);
             if (t < 1) {
