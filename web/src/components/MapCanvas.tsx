@@ -294,6 +294,19 @@ export function MapCanvas({
   }, [selectedRiderId, selectedOrder, orders]);
 
   const activeOrderRiderPos = useMemo<LatLng | null>(() => {
+    if (selectedRiderId) {
+      const clicked = riders.find((x) => x.id === selectedRiderId);
+      if (clicked && clicked.lat !== null && clicked.lng !== null) {
+        if (
+          effectiveOrder?.rider_id === selectedRiderId &&
+          liveRiderPos &&
+          effectiveOrder.id === selectedOrder?.id
+        ) {
+          return liveRiderPos;
+        }
+        return { lat: clicked.lat, lng: clicked.lng };
+      }
+    }
     if (!effectiveOrder || !effectiveOrder.rider_id) return null;
     if (liveRiderPos && effectiveOrder.id === selectedOrder?.id) {
       return liveRiderPos;
@@ -302,7 +315,7 @@ export function MapCanvas({
     return r && r.lat !== null && r.lng !== null
       ? { lat: r.lat, lng: r.lng }
       : null;
-  }, [effectiveOrder, selectedOrder, liveRiderPos, riders]);
+  }, [selectedRiderId, effectiveOrder, selectedOrder, liveRiderPos, riders]);
 
   const restPos = useMemo<LatLng | null>(
     () =>
@@ -348,7 +361,7 @@ export function MapCanvas({
       setActiveOsrm(null);
     }
 
-    if (restPos && dropPos && effectiveOrder?.status !== 'PICKED_UP') {
+    if (restPos && dropPos) {
       const distKm = haversineKm(restPos, dropPos);
       setUpcomingOsrm({
         coordinates: [
