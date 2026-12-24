@@ -78,13 +78,17 @@ export function createGlobalRateLimitHook(
   ): Promise<void> {
     if (!opts.enabled || isExemptPath(req.url)) return;
 
-    const ip = req.ip || 'unknown';
+    const authHeader = req.headers?.authorization;
+    const actorKey =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? `tok:${authHeader.slice(-16)}`
+        : `ip:${req.ip || 'unknown'}`;
     const routeGroup = (req.url.split('?')[0] ?? '')
       .split('/')
       .slice(0, 3)
       .join('/');
     const windowId = Math.floor(Date.now() / (opts.windowSeconds * 1000));
-    const key = `ratelimit:global:${routeGroup}:${ip}:${windowId}`;
+    const key = `ratelimit:global:${routeGroup}:${actorKey}:${windowId}`;
 
     try {
       const count = await redis.incr(key);
