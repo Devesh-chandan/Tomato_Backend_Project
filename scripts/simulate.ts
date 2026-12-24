@@ -19,6 +19,92 @@ function percentile(sorted: number[], p: number): number {
   return sorted[idx]!;
 }
 
+interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+interface RouteLeg {
+  waypoints: LatLng[];
+  segIndex: number;
+  onArrive: () => void;
+}
+
+interface RiderTrackState {
+  lat: number;
+  lng: number;
+  silent: boolean;
+  queue: RouteLeg[];
+  lastPingAt: number;
+}
+
+const osrmCache = new Map<string, LatLng[]>();
+
+async function fetchStreetRoute(from: LatLng, to: LatLng): Promise<LatLng[]> {
+  const key = `${from.lat.toFixed(4)},${from.lng.toFixed(4)}->${to.lat.toFixed(4)},${to.lng.toFixed(4)}`;
+  const cached = osrmCache.get(key);
+  if (cached) return cached;
+
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        routes?: Array<{
+          geometry?: { coordinates?: Array<[number, number]> };
+        }>;
+      };
+      const coords = data.routes?.[0]?.geometry?.coordinates;
+      if (coords && coords.length >= 2) {
+        const pts = coords.map(([lng, lat]) => ({ lat, lng }));
+        osrmCache.set(key, pts);
+        return pts;
+      }
+    }
+  } catch {
+    // Fall back to direct line if OSRM is unreachable or rate-limited
+  }
+
+  return [
+    { lat: from.lat, lng: from.lng },
+    { lat: to.lat, lng: to.lng },
+  ];
+}
+
+function advanceAlongLeg(state: RiderTrackState, leg: RouteLeg, maxStepDeg: number): boolean {
+  let remaining = maxStepDeg;
+
+  while (remaining > 0 && leg.segIndex < leg.waypoints.length) {
+    const nextPt = leg.waypoints[leg.segIndex]!;
+    const dLat = nextPt.lat - state.lat;
+    const dLng = nextPt.lng - state.lng;
+    const dist = Math.hypot(dLat, dLng);
+
+    if (dist <= remaining) {
+      state.lat = nextPt.lat;
+      state.lng = nextPt.lng;
+      remaining -= dist;
+      leg.segIndex++;
+    } else {
+      state.lat += (dLat / dist) * remaining;
+      state.lng += (dLng / dist) * remaining;
+      remaining = 0;
+    }
+  }
+
+  return leg.segIndex >= leg.waypoints.length;
+}
+
+function enqueueLeg(state: RiderTrackState, waypoints: LatLng[]): Promise<void> {
+  return new Promise((resolve) => {
+    state.queue.push({
+      waypoints,
+      segIndex: 0,
+      onArrive: resolve,
+    });
+  });
+}
+
 async function main(): Promise<void> {
   const riderCount = parseArg('riders', 100);
   const orderCount = parseArg('orders', 200);
@@ -50,28 +136,27 @@ async function main(): Promise<void> {
 
   const CENTER_LAT = 12.9716;
   const CENTER_LNG = 77.5946;
+  const PICKUP_LOC: LatLng = { lat: CENTER_LAT, lng: CENTER_LNG };
   const HALF_SPREAD = 0.0075;
-  const STEP_DEG = 0.00028; // ~30m per tick for smooth live tracking
-
-  interface RiderTrackState {
-    lat: number;
-    lng: number;
-    heading: number;
-    target: { lat: number; lng: number } | null;
-  }
+  const TICK_MS = 1000;
+  const STEP_DEG = 0.0004; // ~44m per second along the street route
+  const IDLE_HEARTBEAT_MS = 5000;
 
   const riderState = new Map<string, RiderTrackState>();
-  for (const r of actors.riders) {
+  for (let i = 0; i < actors.riders.length; i++) {
+    const r = actors.riders[i]!;
     riderState.set(r.id, {
       lat: CENTER_LAT + (Math.random() - 0.5) * HALF_SPREAD * 2,
       lng: CENTER_LNG + (Math.random() - 0.5) * HALF_SPREAD * 2,
-      heading: Math.random() * Math.PI * 2,
-      target: null,
+      silent: i % 20 === 0,
+      queue: [],
+      lastPingAt: 0,
     });
   }
 
-  const sendLocation = (r: { id: string; token: string }, s: RiderTrackState) =>
-    fetch(`${BASE_URL}/api/riders/${r.id}/location`, {
+  const sendLocation = (r: { id: string; token: string }, s: RiderTrackState) => {
+    s.lastPingAt = Date.now();
+    return fetch(`${BASE_URL}/api/riders/${r.id}/location`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -79,8 +164,9 @@ async function main(): Promise<void> {
       },
       body: JSON.stringify({ lat: s.lat, lng: s.lng }),
     }).catch(() => {});
+  };
 
-  // Seed initial positions so riders don't start bunched at the center
+  // Seed initial positions so riders start spread across the map
   for (let i = 0; i < actors.riders.length; i++) {
     if (i % 20 === 0) continue;
     const r = actors.riders[i]!;
@@ -91,55 +177,27 @@ async function main(): Promise<void> {
   let running = true;
   const pingLoop = setInterval(() => {
     if (!running) return;
+    const now = Date.now();
     for (let i = 0; i < actors.riders.length; i++) {
       // 5% of riders go silent to exercise offline detection
       if (i % 20 === 0) continue;
       const r = actors.riders[i]!;
       const s = riderState.get(r.id)!;
 
-      if (s.target) {
-        const dLat = s.target.lat - s.lat;
-        const dLng = s.target.lng - s.lng;
-        const dist = Math.hypot(dLat, dLng);
-        if (dist <= STEP_DEG) {
-          s.lat = s.target.lat;
-          s.lng = s.target.lng;
-        } else {
-          s.heading = Math.atan2(dLat, dLng);
-          s.lat += (dLat / dist) * STEP_DEG;
-          s.lng += (dLng / dist) * STEP_DEG;
+      const leg = s.queue[0];
+      if (leg) {
+        const arrived = advanceAlongLeg(s, leg, STEP_DEG);
+        void sendLocation(r, s);
+        if (arrived) {
+          s.queue.shift();
+          leg.onArrive();
         }
-      } else {
-        // Gentle cruise with small steering jitter instead of teleporting
-        s.heading += (Math.random() - 0.5) * 0.35;
-        s.lat += Math.sin(s.heading) * (STEP_DEG * 0.6);
-        s.lng += Math.cos(s.heading) * (STEP_DEG * 0.6);
-
-        if (
-          s.lat < CENTER_LAT - HALF_SPREAD ||
-          s.lat > CENTER_LAT + HALF_SPREAD
-        ) {
-          s.heading = -s.heading;
-          s.lat = Math.max(
-            CENTER_LAT - HALF_SPREAD,
-            Math.min(CENTER_LAT + HALF_SPREAD, s.lat)
-          );
-        }
-        if (
-          s.lng < CENTER_LNG - HALF_SPREAD ||
-          s.lng > CENTER_LNG + HALF_SPREAD
-        ) {
-          s.heading = Math.PI - s.heading;
-          s.lng = Math.max(
-            CENTER_LNG - HALF_SPREAD,
-            Math.min(CENTER_LNG + HALF_SPREAD, s.lng)
-          );
-        }
+      } else if (now - s.lastPingAt >= IDLE_HEARTBEAT_MS) {
+        // Idle riders stay parked where they are and send a heartbeat so they stay online
+        void sendLocation(r, s);
       }
-
-      void sendLocation(r, s);
     }
-  }, 2000);
+  }, TICK_MS);
 
   const latenciesMs: number[] = [];
   let deliveredCount = 0;
@@ -235,8 +293,14 @@ async function main(): Promise<void> {
             );
             if (acc.ok) {
               const rs = riderState.get(r.id);
-              if (rs) rs.target = deliveryLoc;
-              await new Promise((res) => setTimeout(res, 1500));
+              if (rs && !rs.silent) {
+                // Leg 1: ride along OSRM street route to the restaurant pickup
+                const toPickup = await fetchStreetRoute(
+                  { lat: rs.lat, lng: rs.lng },
+                  PICKUP_LOC
+                );
+                await enqueueLeg(rs, toPickup);
+              }
               await fetch(`${BASE_URL}/api/orders/${order.id}/status`, {
                 method: 'POST',
                 headers: {
@@ -245,7 +309,11 @@ async function main(): Promise<void> {
                 },
                 body: JSON.stringify({ status: 'PICKED_UP' }),
               });
-              await new Promise((res) => setTimeout(res, 3000));
+              if (rs && !rs.silent) {
+                // Leg 2: ride along OSRM street route from pickup to customer dropoff
+                const toDropoff = await fetchStreetRoute(PICKUP_LOC, deliveryLoc);
+                await enqueueLeg(rs, toDropoff);
+              }
               await fetch(`${BASE_URL}/api/orders/${order.id}/status`, {
                 method: 'POST',
                 headers: {
@@ -254,7 +322,6 @@ async function main(): Promise<void> {
                 },
                 body: JSON.stringify({ status: 'DELIVERED' }),
               });
-              if (rs) rs.target = null;
               deliveredCount++;
               return;
             }

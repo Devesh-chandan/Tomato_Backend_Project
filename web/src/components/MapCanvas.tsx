@@ -651,7 +651,7 @@ export function MapCanvas({
             cancelAnimationFrame(existing.animFrame);
           }
           const startTime = performance.now();
-          const durationMs = 1800;
+          const durationMs = 950;
 
           const step = (now: number) => {
             const t = Math.min(1, (now - startTime) / durationMs);
