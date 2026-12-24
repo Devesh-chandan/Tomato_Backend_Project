@@ -1,12 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Tomato Live Logo">
   <defs>
-    <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#EF4444"/>
-      <stop offset="100%" stop-color="#B91C1C"/>
+    <linearGradient id="tGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF5A1F"/>
+      <stop offset="100%" stop-color="#F04416"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#logoGrad)"/>
-  <circle cx="32" cy="32" r="22" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="2"/>
-  <path d="M20 23H44V29H35.5V44H28.5V29H20V23Z" fill="#FFFFFF"/>
-  <circle cx="46" cy="18" r="4" fill="#10B981"/>
+  <rect width="64" height="64" rx="16" fill="url(#tGrad)"/>
+  <path d="M19 22.5H45V29.5H35.5V45H28.5V29.5H19V22.5Z" fill="#FFFFFF"/>
 </svg>

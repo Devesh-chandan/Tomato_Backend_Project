@@ -1,7 +1,7 @@
 <!-- PROJECT HERO BANNER -->
 <div align="center">
   <a href="https://api-production-5c400761.up.railway.app" target="_blank">
-    <img src="docs/images/tomato-hero-banner.svg" alt="Tomato Live Hero Banner" width="100%">
+    <img src="docs/images/tomato-hero-banner.png" alt="Tomato Live Hero Banner" width="100%">
   </a>
   <br />
   <br />
@@ -150,9 +150,13 @@ Real-time order state machine view with payment badges (`PAID`, `PENDING`, `REFU
 
 Inspect HMAC-verified webhook activity, query grounded AI support tied strictly to `order_events`, and monitor live fleet & invariant metrics.
 
-| Payments &amp; Webhooks | AI Support (Grounded) | Ops Analytics |
+| Payments &amp; Webhooks | AI Support (Grounded) | Ops Analytics &amp; Invariants |
 | :---: | :---: | :---: |
 | <img src="docs/images/04-payments-page.png" alt="Payments and Webhooks Page" width="285"> | <img src="docs/images/05-support-page.png" alt="AI Support Page" width="285"> | <img src="docs/images/06-analytics-page.png" alt="Analytics Page" width="285"> |
+
+<p align="center">
+  <img src="docs/images/08-settings-page.png" alt="Runtime Settings & Configuration Page" width="760">
+</p>
 
 </details>
 
