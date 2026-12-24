@@ -57,6 +57,7 @@ export function DispatchPage({
   const [tab, setTab] = useState<FleetTab>('all');
   const [query, setQuery] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showQueue, setShowQueue] = useState(true);
   const [showDetail, setShowDetail] = useState(true);
 
@@ -108,8 +109,11 @@ export function DispatchPage({
 
   const runAction = async (label: string, fn: () => Promise<void>) => {
     setBusyAction(label);
+    setActionError(null);
     try {
       await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Action failed');
     } finally {
       setBusyAction(null);
     }
@@ -607,6 +611,20 @@ export function DispatchPage({
                 borderTop: '1px solid var(--border)',
               }}
             >
+              {actionError && (
+                <div
+                  style={{
+                    background: 'var(--error-soft)',
+                    color: 'var(--error)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '8px 10px',
+                    fontSize: 12,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {actionError}
+                </div>
+              )}
               {selectedOrder.payment_status === 'PENDING' && canControlCustomer && (
                 <button
                   type="button"

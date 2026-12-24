@@ -336,16 +336,38 @@ export function App() {
   };
 
   const handleAcceptPendingOffer = async (orderId: string) => {
-    if (!evalActors) return;
-    for (const r of evalActors.riders) {
-      const res = await api.getRiderOffers(r.token, r.id);
-      const match = res.offers.find((o) => o.order_id === orderId);
-      if (match) {
-        await api.acceptRiderOffer(r.token, r.id, match.offer_id);
-        await refreshOverview();
-        return;
-      }
+    if (!evalActors || evalActors.riders.length === 0) {
+      throw new Error('Seed fleet first so rider tokens are available.');
     }
+
+    const findAndAccept = async (): Promise<boolean> => {
+      const results = await Promise.all(
+        evalActors.riders.map(async (r) => {
+          try {
+            const res = await api.getRiderOffers(r.token, r.id);
+            const match = res.offers.find((o) => o.order_id === orderId);
+            return match ? { rider: r, offerId: match.offer_id } : null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      const hit = results.find((x) => x !== null);
+      if (!hit) return false;
+      await api.acceptRiderOffer(hit.rider.token, hit.rider.id, hit.offerId);
+      await refreshOverview();
+      return true;
+    };
+
+    if (await findAndAccept()) return;
+
+    // Wait briefly for worker dispatch / sweeper and retry once
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (await findAndAccept()) return;
+
+    throw new Error(
+      'No pending offer on your seeded riders yet (worker may still be retrying or order belongs to an older session).'
+    );
   };
 
   const handlePingRider = async (rider: OverviewRider) => {
