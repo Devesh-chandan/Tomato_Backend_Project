@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api/client.ts';
 import type {
   EvalActorsResult,
@@ -38,6 +38,8 @@ export function App() {
   const [selectedRiderId, setSelectedRiderId] = useState<string | null>(null);
   const [sseSnapshot, setSseSnapshot] = useState<TrackingSnapshot | null>(null);
   const [showOrderModal, setShowOrderModal] = useState(false);
+  const ridersRef = useRef<OverviewRider[]>([]);
+  ridersRef.current = snapshot?.riders ?? [];
 
   useEffect(() => {
     void api
@@ -135,8 +137,8 @@ export function App() {
   // Keep seeded eval riders online and gently moving on the map
   useEffect(() => {
     if (!evalActors || evalActors.riders.length === 0) return;
-    const timer = setInterval(() => {
-      const ovRiders = snapshot?.riders ?? [];
+    const pingAll = () => {
+      const ovRiders = ridersRef.current;
       evalActors.riders.forEach((actor, idx) => {
         const current = ovRiders.find((r) => r.id === actor.id);
         const baseLat = current?.lat ?? 12.9716 + ((idx % 3) - 1) * 0.004;
@@ -150,9 +152,10 @@ export function App() {
           )
           .catch(() => {});
       });
-    }, 15000);
+    };
+    const timer = setInterval(pingAll, 15000);
     return () => clearInterval(timer);
-  }, [evalActors, snapshot?.riders]);
+  }, [evalActors]);
 
   const handleSeedFleet = async () => {
     const seeded = await api.seedEvalActors({

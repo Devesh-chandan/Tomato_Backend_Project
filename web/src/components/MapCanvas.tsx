@@ -210,7 +210,12 @@ export function MapCanvas({
       attributionControl: { compact: true },
     });
 
-    map.on('load', () => {
+    const setupRouteLayers = () => {
+      if (map.getSource('route-upcoming')) {
+        setMapReady(true);
+        return;
+      }
+
       map.addSource('route-upcoming', {
         type: 'geojson',
         data: makeEmptyFeatureCollection(),
@@ -220,7 +225,7 @@ export function MapCanvas({
         type: 'line',
         source: 'route-upcoming',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#FFFFFF', 'line-width': 7 },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 8 },
       });
       map.addLayer({
         id: 'route-upcoming-line',
@@ -228,9 +233,9 @@ export function MapCanvas({
         source: 'route-upcoming',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#64748B',
-          'line-width': 3,
-          'line-dasharray': [2, 2],
+          'line-color': '#2563EB',
+          'line-width': 4,
+          'line-dasharray': [2, 1.5],
         },
       });
 
@@ -265,7 +270,13 @@ export function MapCanvas({
       });
 
       setMapReady(true);
-    });
+    };
+
+    map.on('style.load', setupRouteLayers);
+    map.on('load', setupRouteLayers);
+    if (map.isStyleLoaded()) {
+      setupRouteLayers();
+    }
 
     mapRef.current = map;
 
