@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { Search, Plus, Sparkles, Navigation } from 'lucide-react';
+import {
+  Search,
+  Plus,
+  Sparkles,
+  Navigation,
+  PanelLeft,
+  PanelRight,
+  Maximize2,
+  X,
+} from 'lucide-react';
 import type {
   EvalActorsResult,
   OverviewOrder,
@@ -48,6 +57,8 @@ export function DispatchPage({
   const [tab, setTab] = useState<FleetTab>('all');
   const [query, setQuery] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [showQueue, setShowQueue] = useState(true);
+  const [showDetail, setShowDetail] = useState(true);
 
   const orders = snapshot?.orders ?? [];
   const riders = snapshot?.riders ?? [];
@@ -63,10 +74,11 @@ export function DispatchPage({
   const activeCount = orders.filter(
     (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED'
   ).length;
+  const stuckCount = Math.min(orders.length, invariants?.stuck_ready_orders ?? 0);
   const onTimePct =
     orders.length === 0
       ? '100%'
-      : `${Math.round(((orders.length - (invariants?.stuck_ready_orders ?? 0)) / orders.length) * 100)}%`;
+      : `${Math.max(0, Math.round(((orders.length - stuckCount) / orders.length) * 100))}%`;
 
   const filteredOrders = orders.filter((o) => {
     if (query.trim()) {
@@ -122,8 +134,24 @@ export function DispatchPage({
       evalActors?.riders.some((r) => r.id === selectedOrder.rider_id)
   );
 
+  const mapFocused = !showQueue && !showDetail;
+
+  const toggleFocusMap = () => {
+    if (mapFocused) {
+      setShowQueue(true);
+      setShowDetail(true);
+    } else {
+      setShowQueue(false);
+      setShowDetail(false);
+    }
+  };
+
   return (
-    <div className="dispatch-stage">
+    <div
+      className="dispatch-stage"
+      data-queue-hidden={!showQueue}
+      data-detail-hidden={!showDetail}
+    >
       {/* Top Floating Toolbar */}
       <div className="top-toolbar">
         <div className="search-box">
@@ -168,6 +196,39 @@ export function DispatchPage({
 
         <LiveBadge state={connState} lastUpdated={lastUpdated} />
 
+        <div className="panel-toggle-group" aria-label="Panel visibility">
+          <button
+            type="button"
+            className="panel-toggle-btn"
+            data-active={showQueue}
+            title={showQueue ? 'Hide Dispatch Queue' : 'Show Dispatch Queue'}
+            onClick={() => setShowQueue((v) => !v)}
+          >
+            <PanelLeft size={14} />
+            Queue
+          </button>
+          <button
+            type="button"
+            className="panel-toggle-btn"
+            data-active={showDetail}
+            title={showDetail ? 'Hide Route & Status' : 'Show Route & Status'}
+            onClick={() => setShowDetail((v) => !v)}
+          >
+            <PanelRight size={14} />
+            Details
+          </button>
+          <button
+            type="button"
+            className="panel-toggle-btn"
+            data-active={mapFocused}
+            title={mapFocused ? 'Restore panels' : 'Focus full map'}
+            onClick={toggleFocusMap}
+          >
+            <Maximize2 size={13} />
+            Map
+          </button>
+        </div>
+
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button
             type="button"
@@ -190,95 +251,146 @@ export function DispatchPage({
       </div>
 
       {/* Left Floating Fleet & Orders Panel */}
-      <aside className="panel fleet-panel" aria-label="Dispatch queue">
-        <div className="panel-header">
-          <h2 className="panel-title">Dispatch Queue</h2>
-          <span className="chip chip-idle">{filteredOrders.length}</span>
-        </div>
-
-        <div className="filter-tabs" role="tablist">
-          {(['all', 'active', 'delayed', 'idle'] as FleetTab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              aria-selected={tab === t}
-              className="tab-pill"
-              onClick={() => setTab(t)}
-            >
-              {t[0]!.toUpperCase() + t.slice(1)}
-            </button>
-          ))}
-        </div>
-
-        <div className="fleet-list">
-          {filteredOrders.length === 0 ? (
-            <div
-              style={{
-                padding: 20,
-                textAlign: 'center',
-                color: 'var(--text-muted)',
-                fontSize: 13,
-              }}
-            >
-              No orders yet. Click <strong>Seed Fleet</strong> and{' '}
-              <strong>New Order</strong> to launch a live dispatch.
+      {showQueue && (
+        <aside className="panel fleet-panel" aria-label="Dispatch queue">
+          <div className="panel-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h2 className="panel-title">Dispatch Queue</h2>
+              <span className="chip chip-idle">{filteredOrders.length}</span>
             </div>
-          ) : (
-            filteredOrders.map((o) => {
-              const isSel = selectedOrder?.id === o.id;
-              const pct =
-                o.status === 'PLACED'
-                  ? 20
-                  : o.status === 'ACCEPTED'
-                    ? 40
-                    : o.status === 'READY'
-                      ? 60
-                      : o.status === 'PICKED_UP'
-                        ? 80
-                        : 100;
-              return (
-                <button
-                  key={o.id}
-                  type="button"
-                  className="fleet-row"
-                  data-selected={isSel}
-                  onClick={() => onSelectOrder(o.id)}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              aria-label="Hide dispatch queue"
+              title="Hide panel"
+              onClick={() => setShowQueue(false)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+
+          <div className="filter-tabs" role="tablist">
+            {(['all', 'active', 'delayed', 'idle'] as FleetTab[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                className="tab-pill"
+                onClick={() => setTab(t)}
+              >
+                {t[0]!.toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+          </div>
+
+          <div className="fleet-list">
+            {filteredOrders.length === 0 ? (
+              <div
+                style={{
+                  padding: 20,
+                  textAlign: 'center',
+                  color: 'var(--text-muted)',
+                  fontSize: 13,
+                }}
+              >
+                No orders yet. Click <strong>Seed Fleet</strong> and{' '}
+                <strong>New Order</strong> to launch a live dispatch.
+              </div>
+            ) : (
+              filteredOrders.map((o) => {
+                const isSel = selectedOrder?.id === o.id;
+                const pct =
+                  o.status === 'PLACED'
+                    ? 20
+                    : o.status === 'ACCEPTED'
+                      ? 40
+                      : o.status === 'READY'
+                        ? 60
+                        : o.status === 'PICKED_UP'
+                          ? 80
+                          : 100;
+                const payCls =
+                  o.payment_status === 'PAID'
+                    ? 'chip-success'
+                    : o.payment_status === 'REFUND_REQUIRED'
+                      ? 'chip-error'
+                      : 'chip-warning';
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    className="fleet-row"
+                    data-selected={isSel}
+                    onClick={() => {
+                      onSelectOrder(o.id);
+                      if (!showDetail) setShowDetail(true);
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <div className="avatar-circle">
-                        {o.id.slice(0, 2).toUpperCase()}
-                      </div>
-                      <div>
-                        <div className="mono" style={{ fontWeight: 600 }}>
-                          #{o.id.slice(0, 8)}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div className="avatar-circle">
+                          {o.id.slice(0, 2).toUpperCase()}
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                          {o.rider_id
-                            ? `Rider ${o.rider_id.slice(0, 6)}`
-                            : 'Unassigned'}
+                        <div>
+                          <div className="mono" style={{ fontWeight: 600 }}>
+                            #{o.id.slice(0, 8)}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            {o.rider_id
+                              ? `Rider #${o.rider_id.slice(0, 6)}`
+                              : 'Unassigned'}
+                          </div>
                         </div>
                       </div>
+                      <OrderStatusChip status={o.status} />
                     </div>
-                    <OrderStatusChip status={o.status} />
-                  </div>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${pct}%` }} />
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </aside>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <span className={`chip ${payCls}`} style={{ padding: '1px 7px', fontSize: 10.5 }}>
+                        {o.payment_status}
+                      </span>
+                      <span className="tabular-nums" style={{ fontWeight: 600, color: 'var(--text)' }}>
+                        ₹{o.total}
+                      </span>
+                    </div>
+
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${pct}%`,
+                          background:
+                            o.status === 'CANCELLED'
+                              ? 'var(--error)'
+                              : o.status === 'DELIVERED'
+                                ? 'var(--success)'
+                                : 'var(--primary)',
+                        }}
+                      />
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+      )}
 
       {/* Interactive City Map */}
       <MapCanvas
@@ -300,16 +412,29 @@ export function DispatchPage({
       />
 
       {/* Right Floating Route & Order Detail Panel */}
-      <aside className="panel detail-panel" aria-label="Order details">
-        <div className="panel-header">
-          <div>
-            <div className="mono" style={{ color: 'var(--text-muted)' }}>
-              {selectedOrder ? `#${selectedOrder.id.slice(0, 8)}` : 'No selection'}
+      {showDetail && (
+        <aside className="panel detail-panel" aria-label="Order details">
+          <div className="panel-header">
+            <div>
+              <div className="mono" style={{ color: 'var(--text-muted)' }}>
+                {selectedOrder ? `#${selectedOrder.id.slice(0, 8)}` : 'No selection'}
+              </div>
+              <h2 className="panel-title">Route & Status</h2>
             </div>
-            <h2 className="panel-title">Route & Status</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {selectedOrder && <OrderStatusChip status={selectedOrder.status} />}
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                aria-label="Hide order details"
+                title="Hide panel"
+                onClick={() => setShowDetail(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
-          {selectedOrder && <OrderStatusChip status={selectedOrder.status} />}
-        </div>
 
         {selectedOrder ? (
           <div
@@ -552,7 +677,8 @@ export function DispatchPage({
             Select an order from the queue or map to inspect live tracking and actions.
           </div>
         )}
-      </aside>
+        </aside>
+      )}
     </div>
   );
 }

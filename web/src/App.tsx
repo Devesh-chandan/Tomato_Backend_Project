@@ -156,12 +156,124 @@ export function App() {
 
   const handleSeedFleet = async () => {
     const seeded = await api.seedEvalActors({
-      riders: 8,
-      restaurants: 2,
-      customers: 2,
+      riders: 10,
+      restaurants: 3,
+      customers: 3,
       near: { lat: 12.9716, lng: 77.5946 },
       rider_capacity: 2,
     });
+
+    // Spread first 8 riders across Bengaluru central so they are distinct and online
+    const offsets: Array<[number, number]> = [
+      [0.0025, -0.003],
+      [-0.002, 0.0035],
+      [0.0038, 0.002],
+      [-0.0035, -0.0025],
+      [0.0012, 0.0052],
+      [-0.0045, 0.001],
+      [0.0048, -0.0015],
+      [-0.001, -0.005],
+    ];
+    await Promise.all(
+      seeded.riders.slice(0, 8).map((r, idx) => {
+        const [dLat, dLng] = offsets[idx] ?? [0, 0];
+        return api
+          .pingRiderLocation(r.token, r.id, 12.9716 + dLat, 77.5946 + dLng)
+          .catch(() => {});
+      })
+    );
+
+    const r0 = seeded.restaurants[0];
+    const r1 = seeded.restaurants[1] ?? r0;
+    const r2 = seeded.restaurants[2] ?? r0;
+    const c0 = seeded.customers[0];
+    const c1 = seeded.customers[1] ?? c0;
+    const c2 = seeded.customers[2] ?? c0;
+
+    if (r0 && r1 && r2 && c0 && c1 && c2) {
+      const makeOrder = async (
+        cust: { id: string; token: string },
+        restId: string,
+        item: { name: string; qty: number; price: number },
+        dLat: number,
+        dLng: number
+      ) =>
+        api.createOrder(cust.token, `seed-${Date.now()}-${Math.random()}`, {
+          restaurant_id: restId,
+          items: [item],
+          delivery: { lat: 12.9716 + dLat, lng: 77.5946 + dLng },
+        });
+
+      const acceptFirstOfferForOrder = async (orderId: string) => {
+        for (const rider of seeded.riders.slice(0, 8)) {
+          const res = await api.getRiderOffers(rider.token, rider.id);
+          const match = res.offers.find((o) => o.order_id === orderId);
+          if (match) {
+            await api.acceptRiderOffer(rider.token, rider.id, match.offer_id);
+            return rider;
+          }
+        }
+        return null;
+      };
+
+      try {
+        // 1. In-Transit (PICKED_UP) — active rider moving with live route
+        const oTransit = await makeOrder(c0, r0.id, { name: 'Hyderabadi Biryani', qty: 2, price: 320 }, 0.006, 0.007);
+        await api.mockPayOrder(c0.token, oTransit.id);
+        await api.updateOrderStatus(r0.token, oTransit.id, 'ACCEPTED');
+        await api.updateOrderStatus(r0.token, oTransit.id, 'READY');
+        const transitRider = await acceptFirstOfferForOrder(oTransit.id);
+        if (transitRider) {
+          await api.updateOrderStatus(transitRider.token, oTransit.id, 'PICKED_UP');
+        }
+
+        // 2. Assigned READY — rider accepted offer, heading to pickup
+        const oAssigned = await makeOrder(c1, r1.id, { name: 'Masala Dosa Combo', qty: 2, price: 180 }, -0.005, 0.006);
+        await api.mockPayOrder(c1.token, oAssigned.id);
+        await api.updateOrderStatus(r1.token, oAssigned.id, 'ACCEPTED');
+        await api.updateOrderStatus(r1.token, oAssigned.id, 'READY');
+        await acceptFirstOfferForOrder(oAssigned.id);
+
+        // 3. Unassigned READY — waiting dispatch / pending offer (worst-case delay test)
+        const oReady = await makeOrder(c2, r2.id, { name: 'Paneer Tikka Bowl', qty: 1, price: 290 }, 0.005, -0.006);
+        await api.mockPayOrder(c2.token, oReady.id);
+        await api.updateOrderStatus(r2.token, oReady.id, 'ACCEPTED');
+        await api.updateOrderStatus(r2.token, oReady.id, 'READY');
+
+        // 4. ACCEPTED — preparing at restaurant
+        const oAccepted = await makeOrder(c0, r0.id, { name: 'Butter Chicken Meal', qty: 1, price: 410 }, -0.006, -0.004);
+        await api.mockPayOrder(c0.token, oAccepted.id);
+        await api.updateOrderStatus(r0.token, oAccepted.id, 'ACCEPTED');
+
+        // 5. PLACED + PAID — awaiting restaurant acceptance
+        const oPaid = await makeOrder(c1, r1.id, { name: 'Filter Coffee & Vada', qty: 3, price: 95 }, 0.003, 0.004);
+        await api.mockPayOrder(c1.token, oPaid.id);
+
+        // 6. PLACED + PENDING — unpaid order (tests mock payment + webhook)
+        await makeOrder(c2, r2.id, { name: 'Truffle Fries', qty: 1, price: 220 }, -0.003, 0.002);
+
+        // 7. DELIVERED — completed lifecycle
+        const oDelivered = await makeOrder(c0, r0.id, { name: 'Veg Thali', qty: 1, price: 260 }, 0.004, 0.003);
+        await api.mockPayOrder(c0.token, oDelivered.id);
+        await api.updateOrderStatus(r0.token, oDelivered.id, 'ACCEPTED');
+        await api.updateOrderStatus(r0.token, oDelivered.id, 'READY');
+        const delivRider = await acceptFirstOfferForOrder(oDelivered.id);
+        if (delivRider) {
+          await api.updateOrderStatus(delivRider.token, oDelivered.id, 'PICKED_UP');
+          await api.updateOrderStatus(delivRider.token, oDelivered.id, 'DELIVERED');
+        }
+
+        // 8. CANCELLED after payment — worst-case refund-flagged scenario
+        const oCancelled = await makeOrder(c1, r1.id, { name: 'Cold Brew & Croissant', qty: 2, price: 240 }, -0.004, -0.005);
+        await api.mockPayOrder(c1.token, oCancelled.id);
+        await api.updateOrderStatus(c1.token, oCancelled.id, 'CANCELLED');
+
+        setSelectedOrderId(oTransit.id);
+      } catch {
+        // Keep seeded actors even if a scenario step is skipped
+      }
+    }
+
     setEvalActors((prev) =>
       prev
         ? {

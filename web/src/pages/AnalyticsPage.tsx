@@ -1,3 +1,4 @@
+import { ShieldCheck, AlertTriangle } from 'lucide-react';
 import type { InvariantsReport, OverviewOrder } from '../types.ts';
 
 export function AnalyticsPage({
@@ -18,6 +19,12 @@ export function AnalyticsPage({
     CANCELLED: orders.filter((o) => o.status === 'CANCELLED').length,
   };
 
+  const totalOrders = Math.max(1, orders.length);
+  const criticalViolations =
+    (invariants?.double_assigned_orders ?? 0) +
+    (invariants?.over_capacity_riders ?? 0) +
+    (invariants?.load_mismatch_riders ?? 0);
+
   return (
     <div className="page-scroll">
       <div className="page-header">
@@ -27,6 +34,21 @@ export function AnalyticsPage({
             Live PostgreSQL safety audit and active delay classifications
           </div>
         </div>
+        <span
+          className={`chip ${criticalViolations === 0 ? 'chip-success' : 'chip-error'}`}
+        >
+          {criticalViolations === 0 ? (
+            <>
+              <ShieldCheck size={14} />
+              0 Safety Violations
+            </>
+          ) : (
+            <>
+              <AlertTriangle size={14} />
+              {criticalViolations} Safety Violations
+            </>
+          )}
+        </span>
       </div>
 
       <div className="grid-cards">
@@ -89,29 +111,62 @@ export function AnalyticsPage({
       </div>
 
       <div className="panel" style={{ padding: 18 }}>
-        <h2 className="panel-title" style={{ marginBottom: 12 }}>
-          Order Status Breakdown
+        <h2 className="panel-title" style={{ marginBottom: 14 }}>
+          Order Lifecycle Distribution
         </h2>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          {Object.entries(counts).map(([k, v]) => (
-            <div
-              key={k}
-              style={{
-                background: 'var(--canvas)',
-                border: '1px solid var(--border)',
-                borderRadius: 12,
-                padding: '10px 16px',
-                minWidth: 120,
-              }}
-            >
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>
-                {k}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {Object.entries(counts).map(([status, count]) => {
+            const pct = Math.round((count / totalOrders) * 100);
+            const barColor =
+              status === 'DELIVERED'
+                ? 'var(--success)'
+                : status === 'CANCELLED'
+                  ? 'var(--error)'
+                  : status === 'PICKED_UP'
+                    ? 'var(--primary)'
+                    : status === 'READY'
+                      ? 'var(--assigned)'
+                      : 'var(--info)';
+            return (
+              <div
+                key={status}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '110px 1fr 64px',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+                  {status}
+                </span>
+                <div
+                  style={{
+                    height: 8,
+                    background: 'var(--canvas)',
+                    borderRadius: 999,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${pct}%`,
+                      height: '100%',
+                      background: barColor,
+                      borderRadius: 999,
+                      transition: 'width 250ms ease',
+                    }}
+                  />
+                </div>
+                <span
+                  className="tabular-nums"
+                  style={{ textAlign: 'right', fontWeight: 700, fontSize: 13 }}
+                >
+                  {count} ({pct}%)
+                </span>
               </div>
-              <div className="metric-value" style={{ fontSize: 20 }}>
-                {v}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -127,14 +182,23 @@ export function AnalyticsPage({
           <tbody>
             {delays.length === 0 ? (
               <tr>
-                <td colSpan={3} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
+                <td
+                  colSpan={3}
+                  style={{
+                    textAlign: 'center',
+                    color: 'var(--text-muted)',
+                    padding: 28,
+                  }}
+                >
                   No active delays detected.
                 </td>
               </tr>
             ) : (
               delays.map((d) => (
                 <tr key={d.order_id}>
-                  <td className="mono">{d.order_id.slice(0, 12)}</td>
+                  <td className="mono" style={{ fontWeight: 600 }}>
+                    #{d.order_id.slice(0, 12)}
+                  </td>
                   <td>{d.status}</td>
                   <td>
                     <span className="chip chip-warning">{d.delay_reason}</span>
